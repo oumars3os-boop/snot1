@@ -25,7 +25,10 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
     })();
   }, [clientId]);
 
-  const groups = useMemo(() => [...new Set(channels.map((c) => c.group).filter(Boolean))].sort(), [channels]);
+  const groups = useMemo(
+    () => [...new Set(channels.map((c) => c.group).filter((g): g is string => Boolean(g)))].sort(),
+    [channels]
+  );
   const visible = channels.filter((c) =>
     (!group || c.group === group) &&
     (!search || c.name.toLowerCase().includes(search.toLowerCase()))

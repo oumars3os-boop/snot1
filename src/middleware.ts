@@ -1,7 +1,6 @@
-// v1.8.0 : garde JWT + séparation par URL (admin / client) via ADMIN_HOST / CLIENT_HOST
 import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
-import { getHostMode, readHostEnv, redirectTarget, isAdminOnlyPath } from "@/lib/hosts";
+import { getHostMode, readHostEnv, redirectTarget, isAdminOnlyPath, normalizeHost } from "@/lib/hosts";
 
 const PUBLIC_PAGES = ["/login", "/register"];
 const PUBLIC_API_PREFIX = "/api/auth";
@@ -21,13 +20,18 @@ export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
   const env = readHostEnv();
-  const splitEnabled = env.adminHosts.length > 0 && env.clientHosts.length > 0;
-  const hostHeader = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  const mode = splitEnabled ? getHostMode(hostHeader, env) : "any";
+  const splitEnabled =
+    env.adminHosts.length > 0 ||
+    env.clientHosts.length > 0 ||
+    Boolean(env.adminSubdomain || env.clientSubdomain);
 
-  // Page ouverte sur le mauvais host -> redirection 308 vers la bonne URL
+  const hostHeader = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+  const normalizedHost = normalizeHost(hostHeader);
+  const mode = splitEnabled ? getHostMode(normalizedHost, env) : "any";
+
+  // Page ouverte sur le mauvais host / sous-domaine -> redirection 308 vers la bonne interface
   if (splitEnabled) {
-    const target = redirectTarget(mode, pathname, env);
+    const target = redirectTarget(mode, pathname, env, normalizedHost);
     if (target) {
       const url = new URL(target);
       url.search = req.nextUrl.search;
@@ -49,7 +53,8 @@ export async function middleware(req: NextRequest) {
 
   if (isPublic(pathname)) {
     if (payload && splitEnabled && mode === "admin" && payload.role === "client") {
-      return NextResponse.redirect(new URL(`https://${env.clientHosts[0]}/`));
+      const targetHost = env.clientHosts[0] ?? (env.clientSubdomain && env.adminSubdomain ? normalizedHost.replace(env.adminSubdomain, env.clientSubdomain) : null);
+      if (targetHost) return NextResponse.redirect(new URL(`https://${targetHost}/`));
     }
     return NextResponse.next();
   }
@@ -63,18 +68,24 @@ export async function middleware(req: NextRequest) {
   // Pages admin : rôle admin exigé
   if (isAdminOnlyPath(pathname) && payload.role !== "admin") {
     if (splitEnabled && mode === "client") {
-      const url = new URL(`https://${env.adminHosts[0]}${pathname}`);
-      url.search = req.nextUrl.search;
-      return NextResponse.redirect(url, 308);
+      const targetHost = env.adminHosts[0] ?? (env.adminSubdomain && env.clientSubdomain ? normalizedHost.replace(env.clientSubdomain, env.adminSubdomain) : null);
+      if (targetHost) {
+        const url = new URL(`https://${targetHost}${pathname}`);
+        url.search = req.nextUrl.search;
+        return NextResponse.redirect(url, 308);
+      }
     }
     return NextResponse.redirect(new URL("/", req.url));
   }
 
   // Compte client sur l'URL admin -> redirigé vers l'URL client
   if (splitEnabled && mode === "admin" && payload.role === "client") {
-    const url = new URL(`https://${env.clientHosts[0]}${pathname}`);
-    url.search = req.nextUrl.search;
-    return NextResponse.redirect(url, 308);
+    const targetHost = env.clientHosts[0] ?? (env.clientSubdomain && env.adminSubdomain ? normalizedHost.replace(env.adminSubdomain, env.clientSubdomain) : null);
+    if (targetHost) {
+      const url = new URL(`https://${targetHost}${pathname}`);
+      url.search = req.nextUrl.search;
+      return NextResponse.redirect(url, 308);
+    }
   }
 
   return NextResponse.next();

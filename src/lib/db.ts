@@ -1,4 +1,37 @@
-import { sql } from "@vercel/postgres";
+import { Pool } from "pg";
+import { sql as vercelSql } from "@vercel/postgres";
+
+let pgPool: Pool | null = null;
+
+function getPgPool(): Pool {
+  if (!pgPool) {
+    const connectionString = process.env.POSTGRES_URL || process.env.DATABASE_URL;
+    const isSSL =
+      process.env.NODE_ENV === "production" ||
+      connectionString?.includes("supabase.co") ||
+      connectionString?.includes("sslmode=require");
+
+    pgPool = new Pool({
+      connectionString,
+      ssl: isSSL ? { rejectUnauthorized: false } : undefined,
+    });
+  }
+  return pgPool;
+}
+
+export async function sql(strings: TemplateStringsArray, ...values: any[]): Promise<{ rows: any[] }> {
+  const url = process.env.POSTGRES_URL || process.env.DATABASE_URL || "";
+  if (url.includes("neon.tech") || url.includes("vercel-storage.com")) {
+    return vercelSql(strings, ...values);
+  }
+
+  let text = strings[0];
+  for (let i = 1; i < strings.length; i++) {
+    text += `$${i}` + strings[i];
+  }
+  const result = await getPgPool().query(text, values);
+  return result;
+}
 
 let initPromise: Promise<void> | null = null;
 export function ensureDb(): Promise<void> {

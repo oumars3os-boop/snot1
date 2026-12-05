@@ -1,0 +1,77 @@
+import type { Channel } from "./channels";
+
+export interface XtreamCfg { server: string; username: string; password: string; }
+
+function base(c: XtreamCfg): string {
+  return c.server.replace(/\/+$/, "");
+}
+export function buildProviderPlaylistUrl(c: XtreamCfg): string {
+  return `${base(c)}/get.php?username=${encodeURIComponent(c.username)}&password=${encodeURIComponent(c.password)}&type=m3u_plus&output=ts`;
+}
+export function buildApiUrl(c: XtreamCfg, action: string, extra = ""): string {
+  return `${base(c)}/player_api.php?username=${encodeURIComponent(c.username)}&password=${encodeURIComponent(c.password)}&action=${action}${extra}`;
+}
+export function buildLiveUrl(c: XtreamCfg, streamId: string | number): string {
+  return `${base(c)}/live/${encodeURIComponent(c.username)}/${encodeURIComponent(c.password)}/${streamId}.ts`;
+}
+export function buildMovieUrl(c: XtreamCfg, streamId: string | number, ext: string): string {
+  return `${base(c)}/movie/${encodeURIComponent(c.username)}/${encodeURIComponent(c.password)}/${streamId}.${ext}`;
+}
+export function buildEpisodeUrl(c: XtreamCfg, streamId: string | number, ext: string): string {
+  return `${base(c)}/series/${encodeURIComponent(c.username)}/${encodeURIComponent(c.password)}/${streamId}.${ext}`;
+}
+
+export interface XtreamItem { id: string; name: string; logo?: string; group?: string; ext?: string; year?: string; data?: unknown; }
+
+export async function fetchXtreamCatalog(c: XtreamCfg, fetchImpl: typeof fetch = fetch): Promise<{
+  live: Channel[]; movies: XtreamItem[]; series: XtreamItem[];
+}> {
+  const headers = { "User-Agent": "SNOT/1.8" };
+  const get = async (action: string, extra = "") => {
+    const res = await fetchImpl(buildApiUrl(c, action, extra), { headers, cache: "no-store" });
+    if (!res.ok) throw new Error(`Xtream API ${action}: HTTP ${res.status}`);
+    return res.json();
+  };
+  const liveRaw: any[] = await get("get_live_streams");
+  const vodRaw: any[] = await get("get_vod_streams");
+  const seriesRaw: any[] = await get("get_series");
+  const live: Channel[] = liveRaw.map((s, i) => ({
+    id: `x::${s.stream_id}`,
+    name: s.name || `Chaîne ${i + 1}`,
+    logo: s.stream_icon || undefined,
+    group: s.category_name || undefined,
+    url: buildLiveUrl(c, s.stream_id),
+  }));
+  const movies: XtreamItem[] = vodRaw.map((s) => ({
+    id: String(s.stream_id), name: s.name || "Film",
+    logo: s.stream_icon || undefined, group: s.category_name || undefined,
+    ext: s.container_extension || "mp4", year: s.year || undefined,
+  }));
+  const series: XtreamItem[] = seriesRaw.map((s) => ({
+    id: String(s.series_id), name: s.name || "Série",
+    logo: s.cover || undefined, group: s.category_name || undefined, year: s.releaseDate || undefined,
+  }));
+  return { live, movies, series };
+}
+
+export async function fetchSeriesInfo(c: XtreamCfg, seriesId: string, fetchImpl: typeof fetch = fetch): Promise<{
+  episodes: { id: string; num: number; title: string; ext: string; url: string }[];
+}> {
+  const res = await fetchImpl(buildApiUrl(c, "get_series_info", `&series_id=${encodeURIComponent(seriesId)}`), {
+    headers: { "User-Agent": "SNOT/1.8" }, cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`get_series_info: HTTP ${res.status}`);
+  const json: any = await res.json();
+  const episodes: { id: string; num: number; title: string; ext: string; url: string }[] = [];
+  for (const season of json.episodes ?? []) {
+    for (const ep of season.episodes ?? []) {
+      const ext = ep.container_extension || "mp4";
+      episodes.push({
+        id: String(ep.id), num: Number(ep.episode_num ?? episodes.length + 1),
+        title: ep.title || `Épisode ${ep.episode_num ?? "?"}`, ext,
+        url: buildEpisodeUrl(c, ep.id, ext),
+      });
+    }
+  }
+  return { episodes };
+}

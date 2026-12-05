@@ -1,8 +1,8 @@
 "use client";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
-export default function AuthForm({ mode }: { mode: "login" | "register" }) {
+function AuthFormContent({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
   const search = useSearchParams();
   const [phone, setPhone] = useState("");
@@ -60,5 +60,13 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
         </form>
       </div>
     </div>
+  );
+}
+
+export default function AuthForm(props: { mode: "login" | "register" }) {
+  return (
+    <Suspense fallback={null}>
+      <AuthFormContent {...props} />
+    </Suspense>
   );
 }

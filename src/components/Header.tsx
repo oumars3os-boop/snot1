@@ -25,7 +25,12 @@ export default async function Header({ user }: { user: AuthedUser }) {
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z" /></svg>
           </span>
-          SNOT
+          <span className="flex flex-col leading-tight">
+            SNOT
+            <span className={"text-[10px] font-bold uppercase tracking-wider " + (isAdmin ? "text-amber-300" : "text-emerald-300")}>
+              {isAdmin ? "Administrateur" : "Client"}
+            </span>
+          </span>
         </Link>
         <nav className="ml-4 hidden items-center gap-1 md:flex">
           {items.map((it) => (

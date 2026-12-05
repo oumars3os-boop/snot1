@@ -1,13 +1,12 @@
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
 import { cookies, headers } from "next/headers";
+import { authSecret } from "./secret";
 import { getUserById, isSessionRevoked, type UserRow } from "./db";
 
 export const COOKIE_NAME = "snot_token";
 
-function secret(): Uint8Array {
-  return new TextEncoder().encode(process.env.AUTH_SECRET ?? "dev-secret-change-me");
-}
+const secret = authSecret;
 export async function hashPassword(p: string): Promise<string> {
   return bcrypt.hash(p, 10);
 }

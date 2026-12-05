@@ -3,6 +3,8 @@ import { getAdminUser } from "@/lib/auth";
 import { getPlaylist } from "@/lib/db";
 import { syncPlaylist } from "@/lib/syncPlaylist";
 
+export const maxDuration = 60;
+
 export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
   const { id } = await ctx.params;

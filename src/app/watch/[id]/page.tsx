@@ -1,7 +1,9 @@
 import { redirect, notFound } from "next/navigation";
+import { headers } from "next/headers";
 import { getCurrentUser } from "@/lib/auth";
 import { canClientWatchChannel, getChannelsForUser, resolveWatchUrl } from "@/lib/catalog";
 import Header from "@/components/Header";
+import { needsRelay, signTarget, toPlaybackUrl } from "@/lib/stream";
 import WatchClient from "@/components/WatchClient";
 
 export const dynamic = "force-dynamic";
@@ -16,12 +18,15 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
   const resolved = await resolveWatchUrl(watchId);
   if (!resolved) notFound();
   const visible = await getChannelsForUser(user);
+  const proto = ((await headers()).get("x-forwarded-proto") ?? "").split(",")[0].trim();
+  const playback = toPlaybackUrl(resolved.url, resolved.kind);
+  const playUrl = needsRelay(playback, proto === "https") ? signTarget(playback) : playback;
   return (
     <>
       <Header user={user} />
       <main className="mx-auto max-w-5xl px-4 py-6">
         <WatchClient
-          url={resolved.url}
+          url={playUrl}
           title={resolved.title}
           kind={resolved.kind}
           navIds={visible.map((c) => c.id)}

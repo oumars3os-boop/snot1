@@ -29,8 +29,9 @@ export default function PlaylistsManager() {
     await load();
   }
   async function refresh(id: number) {
-    setBusy(true);
-    await fetch(`/api/playlists/${id}/refresh`, { method: "POST" });
+    setBusy(true); setError(null);
+    const res = await fetch(`/api/playlists/${id}/refresh`, { method: "POST" });
+    if (!res.ok) setError((await res.json().catch(() => ({}))).error ?? "Échec du rafraîchissement");
     setBusy(false);
     await load();
   }

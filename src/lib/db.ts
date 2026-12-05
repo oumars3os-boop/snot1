@@ -3,7 +3,7 @@ import { Pool } from "pg";
 let pgPool: Pool | null = null;
 
 function connectionUrl(): string {
-  return process.env.POSTGRES_PRISMA_URL || process.env.POSTGRES_URL || process.env.POSTGRES_URL_NON_POOLING || process.env.DATABASE_URL || "";
+  return process.env.POSTGRES_URL || process.env.POSTGRES_URL_NON_POOLING || process.env.DATABASE_URL || "";
 }
 
 function getPgPool(): Pool {
@@ -31,6 +31,21 @@ export async function sql(strings: TemplateStringsArray, ...values: any[]): Prom
   }
   return getPgPool().query(text, values);
 }
+
+async function inTx(fn: (q: (text: string, values: any[]) => Promise<unknown>) => Promise<void>): Promise<void> {
+  const client = await getPgPool().connect();
+  try {
+    await client.query("BEGIN");
+    await fn((t, v) => client.query(t, v));
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+const CHUNK = 2000; // insertion par paquets : des milliers de lignes d'un coup, au lieu d'une requête par ligne
 
 let initPromise: Promise<void> | null = null;
 export function ensureDb(): Promise<void> {
@@ -111,6 +126,7 @@ export async function getUserByPhone(phone: string): Promise<UserRow | null> {
   return (r.rows[0] as UserRow) ?? null;
 }
 export async function getUserById(id: number): Promise<UserRow | null> {
+  if (!Number.isInteger(id)) return null;
   await ensureDb();
   const r = await sql`SELECT * FROM users WHERE id = ${id}`;
   return (r.rows[0] as UserRow) ?? null;
@@ -151,6 +167,10 @@ export async function revokeSession(jti: string): Promise<void> {
   await ensureDb();
   await sql`UPDATE sessions SET revoked = true WHERE jti = ${jti}`;
 }
+export async function revokeUserSession(userId: number, jti: string): Promise<void> {
+  await ensureDb();
+  await sql`UPDATE sessions SET revoked = true WHERE jti = ${jti} AND user_id = ${userId}`;
+}
 export async function revokeOtherSessions(userId: number, exceptJti: string | null): Promise<void> {
   await ensureDb();
   if (exceptJti) await sql`UPDATE sessions SET revoked = true WHERE user_id = ${userId} AND jti <> ${exceptJti}`;
@@ -173,6 +193,7 @@ export async function listPlaylists(): Promise<PlaylistRow[]> {
   return r.rows as PlaylistRow[];
 }
 export async function getPlaylist(id: number): Promise<PlaylistRow | null> {
+  if (!Number.isInteger(id)) return null;
   await ensureDb();
   const r = await sql`SELECT * FROM playlists WHERE id = ${id}`;
   return (r.rows[0] as PlaylistRow) ?? null;
@@ -184,11 +205,18 @@ export async function deletePlaylist(id: number): Promise<void> {
 
 export async function replacePlaylistChannels(playlistId: number, channels: { name: string; logo?: string; group?: string; url: string }[]): Promise<void> {
   await ensureDb();
-  await sql`DELETE FROM playlist_channels WHERE playlist_id = ${playlistId}`;
-  for (let i = 0; i < channels.length; i++) {
-    const c = channels[i];
-    await sql`INSERT INTO playlist_channels (playlist_id, idx, name, logo, "group", url) VALUES (${playlistId}, ${i}, ${c.name}, ${c.logo ?? null}, ${c.group ?? null}, ${c.url})`;
-  }
+  await inTx(async (q) => {
+    await q("DELETE FROM playlist_channels WHERE playlist_id = $1", [playlistId]);
+    for (let s = 0; s < channels.length; s += CHUNK) {
+      const part = channels.slice(s, s + CHUNK);
+      await q(
+        `INSERT INTO playlist_channels (playlist_id, idx, name, logo, "group", url)
+         SELECT $1::int, t.idx, t.name, t.logo, t."group", t.url
+         FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[]) AS t(idx, name, logo, "group", url)`,
+        [playlistId, part.map((_, i) => s + i), part.map((c) => c.name), part.map((c) => c.logo ?? null), part.map((c) => c.group ?? null), part.map((c) => c.url)]
+      );
+    }
+  });
 }
 export async function listPlaylistChannels(playlistId: number): Promise<{ idx: number; name: string; logo: string | null; group: string | null; url: string }[]> {
   await ensureDb();
@@ -197,10 +225,19 @@ export async function listPlaylistChannels(playlistId: number): Promise<{ idx: n
 }
 export async function replaceXtreamItems(playlistId: number, kind: "movie" | "series", items: { id: string; name: string; logo?: string; group?: string; ext?: string; year?: string }[]): Promise<void> {
   await ensureDb();
-  await sql`DELETE FROM xtream_items WHERE playlist_id = ${playlistId} AND kind = ${kind}`;
-  for (const it of items) {
-    await sql`INSERT INTO xtream_items (playlist_id, kind, item_id, name, logo, "group", ext, year) VALUES (${playlistId}, ${kind}, ${it.id}, ${it.name}, ${it.logo ?? null}, ${it.group ?? null}, ${it.ext ?? null}, ${it.year ?? null}) ON CONFLICT (playlist_id, kind, item_id) DO UPDATE SET name = EXCLUDED.name, logo = EXCLUDED.logo, "group" = EXCLUDED.group, ext = EXCLUDED.ext, year = EXCLUDED.year`;
-  }
+  await inTx(async (q) => {
+    await q("DELETE FROM xtream_items WHERE playlist_id = $1 AND kind = $2", [playlistId, kind]);
+    for (let s = 0; s < items.length; s += CHUNK) {
+      const part = items.slice(s, s + CHUNK);
+      await q(
+        `INSERT INTO xtream_items (playlist_id, kind, item_id, name, logo, "group", ext, year)
+         SELECT $1::int, $2::text, t.item_id, t.name, t.logo, t."group", t.ext, t.year
+         FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[]) AS t(item_id, name, logo, "group", ext, year)
+         ON CONFLICT (playlist_id, kind, item_id) DO NOTHING`,
+        [playlistId, kind, part.map((i) => i.id), part.map((i) => i.name), part.map((i) => i.logo ?? null), part.map((i) => i.group ?? null), part.map((i) => i.ext ?? null), part.map((i) => i.year ?? null)]
+      );
+    }
+  });
 }
 export async function listXtreamItems(playlistId: number, kind: string): Promise<{ item_id: string; name: string; logo: string | null; group: string | null; ext: string | null; year: string | null }[]> {
   await ensureDb();
@@ -215,8 +252,13 @@ export async function getClientChannelUrls(clientId: number): Promise<string[]> 
 }
 export async function setClientChannels(clientId: number, urls: string[]): Promise<void> {
   await ensureDb();
-  await sql`DELETE FROM client_channels WHERE client_id = ${clientId}`;
-  for (const u of urls) {
-    await sql`INSERT INTO client_channels (client_id, channel_url) VALUES (${clientId}, ${u}) ON CONFLICT DO NOTHING`;
-  }
+  await inTx(async (q) => {
+    await q("DELETE FROM client_channels WHERE client_id = $1", [clientId]);
+    for (let s = 0; s < urls.length; s += CHUNK) {
+      await q(
+        "INSERT INTO client_channels (client_id, channel_url) SELECT $1::int, u FROM unnest($2::text[]) AS u ON CONFLICT DO NOTHING",
+        [clientId, urls.slice(s, s + CHUNK)]
+      );
+    }
+  });
 }

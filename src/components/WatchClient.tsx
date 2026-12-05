@@ -18,7 +18,7 @@ export default function WatchClient({
 
   return (
     <div>
-      <VideoPlayer url={url} />
+      <VideoPlayer url={url} hls={kind === "live"} />
       <div className="mt-4 flex items-center justify-between gap-3">
         <h1 className="truncate text-lg font-semibold">{title}</h1>
         {kind === "live" && (

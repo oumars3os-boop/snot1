@@ -1,23 +1,29 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
-export default function VideoPlayer({ url, poster }: { url: string; poster?: string }) {
+// hls=true : chaîne en direct (HLS). Sinon : fichier vidéo direct (films, épisodes) lu par le navigateur.
+export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: string; poster?: string; hls?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    setError(null);
     let hls: any = null;
     let cancelled = false;
     (async () => {
-      if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        video.src = url; // Safari natif
+      if (!isHls || video.canPlayType("application/vnd.apple.mpegurl")) {
+        video.src = url; // lecture native (fichier direct, ou HLS sur Safari)
         return;
       }
       const Hls = (await import("hls.js")).default; // import dynamique : hls.js uniquement côté client
       if (cancelled) return;
       if (Hls.isSupported()) {
         hls = new Hls();
+        hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
+          if (data?.fatal) setError("Ce flux est indisponible pour le moment.");
+        });
         hls.loadSource(url);
         hls.attachMedia(video);
       } else {
@@ -28,16 +34,20 @@ export default function VideoPlayer({ url, poster }: { url: string; poster?: str
       cancelled = true;
       hls?.destroy();
     };
-  }, [url]);
+  }, [url, isHls]);
 
   return (
-    <video
-      ref={videoRef}
-      controls
-      autoPlay
-      playsInline
-      poster={poster}
-      className="aspect-video w-full rounded-xl bg-black"
-    />
+    <div>
+      <video
+        ref={videoRef}
+        controls
+        autoPlay
+        playsInline
+        poster={poster}
+        onError={() => setError("Impossible de lire cette vidéo.")}
+        className="aspect-video w-full rounded-xl bg-black"
+      />
+      {error && <p className="mt-2 text-sm text-red-400">{error}</p>}
+    </div>
   );
 }

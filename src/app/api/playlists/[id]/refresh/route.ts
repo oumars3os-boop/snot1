@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
 import { getPlaylist } from "@/lib/db";
-import { syncPlaylist } from "../route";
+import { syncPlaylist } from "@/lib/syncPlaylist";
 
 export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });

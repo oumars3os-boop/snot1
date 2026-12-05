@@ -1,36 +1,35 @@
 import { Pool } from "pg";
-import { sql as vercelSql } from "@vercel/postgres";
 
 let pgPool: Pool | null = null;
 
+function connectionUrl(): string {
+  return process.env.POSTGRES_URL || process.env.POSTGRES_URL_NON_POOLING || process.env.DATABASE_URL || "";
+}
+
 function getPgPool(): Pool {
   if (!pgPool) {
-    const connectionString = process.env.POSTGRES_URL || process.env.DATABASE_URL;
-    const isSSL =
-      process.env.NODE_ENV === "production" ||
-      connectionString?.includes("supabase.co") ||
-      connectionString?.includes("sslmode=require");
-
+    const connectionString = connectionUrl();
+    if (!connectionString) {
+      throw new Error("Base de données non configurée : définissez POSTGRES_URL (ou DATABASE_URL) dans les variables d'environnement.");
+    }
+    const isLocal = /@(localhost|127\.0\.0\.1)(:|\/)/.test(connectionString);
     pgPool = new Pool({
-      connectionString,
-      ssl: isSSL ? { rejectUnauthorized: false } : undefined,
+      // sslmode est géré ici : on le retire de l'URL pour éviter un conflit avec l'option ssl ci-dessous
+      connectionString: connectionString.replace(/([?&])sslmode=[^&]*&?/, "$1").replace(/[?&]$/, ""),
+      ssl: isLocal ? undefined : { rejectUnauthorized: false },
+      max: 5,
+      connectionTimeoutMillis: 10000,
     });
   }
   return pgPool;
 }
 
 export async function sql(strings: TemplateStringsArray, ...values: any[]): Promise<{ rows: any[] }> {
-  const url = process.env.POSTGRES_URL || process.env.DATABASE_URL || "";
-  if (url.includes("neon.tech") || url.includes("vercel-storage.com")) {
-    return vercelSql(strings, ...values);
-  }
-
   let text = strings[0];
   for (let i = 1; i < strings.length; i++) {
     text += `$${i}` + strings[i];
   }
-  const result = await getPgPool().query(text, values);
-  return result;
+  return getPgPool().query(text, values);
 }
 
 let initPromise: Promise<void> | null = null;
@@ -88,7 +87,10 @@ export function ensureDb(): Promise<void> {
         channel_url TEXT NOT NULL,
         PRIMARY KEY (client_id, channel_url)
       )`;
-    })();
+    })().catch((e) => {
+      initPromise = null; // une erreur temporaire ne doit pas bloquer l'appli jusqu'au prochain redémarrage
+      throw e;
+    });
   }
   return initPromise;
 }

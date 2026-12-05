@@ -1,6 +1,6 @@
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { getUserById, isSessionRevoked, type UserRow } from "./db";
 
 export const COOKIE_NAME = "snot_token";
@@ -45,10 +45,14 @@ export async function getAdminUser(): Promise<AuthedUser | null> {
 }
 export async function setSessionCookie(token: string): Promise<void> {
   const store = await cookies();
+  const h = await headers();
+  const proto = (h.get("x-forwarded-proto") ?? "").split(",")[0].trim();
+  // secure seulement si la requête est réellement en HTTPS : sinon le navigateur rejette le cookie et la connexion échoue
+  const secure = proto ? proto === "https" : process.env.NODE_ENV === "production";
   store.set(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure,
     path: "/",
     maxAge: 60 * 60 * 24 * 30,
   });

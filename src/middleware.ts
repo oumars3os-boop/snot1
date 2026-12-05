@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
-import { getHostMode, readHostEnv, redirectTarget, isAdminOnlyPath, normalizeHost } from "@/lib/hosts";
+import { getHostMode, readHostEnv, redirectTarget, isAdminOnlyPath, normalizeHost, roleAllowedOnHost } from "@/lib/hosts";
 
 const PUBLIC_PAGES = ["/login", "/register"];
 const PUBLIC_API_PREFIX = "/api/auth";
@@ -29,13 +29,20 @@ export async function middleware(req: NextRequest) {
   const normalizedHost = normalizeHost(hostHeader);
   const mode = splitEnabled ? getHostMode(normalizedHost, env) : "any";
 
-  // Page ouverte sur le mauvais host / sous-domaine -> redirection 308 vers la bonne interface
+  // Page d'administration ouverte sur l'URL client -> renvoi vers l'URL administrateur
   if (splitEnabled) {
     const target = redirectTarget(mode, pathname, env, normalizedHost);
     if (target) {
       const url = new URL(target);
       url.search = req.nextUrl.search;
       return NextResponse.redirect(url, 308);
+    }
+    // L'inscription admin n'existe pas sur l'URL client
+    if (mode === "client" && pathname === "/register") {
+      const url = req.nextUrl.clone();
+      url.pathname = "/login";
+      url.search = "";
+      return NextResponse.redirect(url);
     }
   }
 
@@ -51,41 +58,38 @@ export async function middleware(req: NextRequest) {
     }
   }
 
-  if (isPublic(pathname)) {
-    if (payload && splitEnabled && mode === "admin" && payload.role === "client") {
-      const targetHost = env.clientHosts[0] ?? (env.clientSubdomain && env.adminSubdomain ? normalizedHost.replace(env.adminSubdomain, env.clientSubdomain) : null);
-      if (targetHost) return NextResponse.redirect(new URL(`https://${targetHost}/`));
-    }
-    return NextResponse.next();
+  // Le cookie appartient à un compte qui n'a pas le droit d'être sur cette URL : on l'ignore et on l'efface
+  let wrongRole = false;
+  if (payload && splitEnabled && !roleAllowedOnHost(mode, payload.role)) {
+    payload = null;
+    wrongRole = true;
   }
+  const finish = (res: NextResponse) => {
+    if (wrongRole) res.cookies.delete(COOKIE_NAME);
+    return res;
+  };
+
+  if (isPublic(pathname)) return finish(NextResponse.next());
 
   if (!payload) {
-    const loginUrl = new URL("/login", req.url);
+    // API : réponse JSON plutôt qu'une redirection HTML
+    if (pathname.startsWith("/api/")) {
+      return finish(NextResponse.json({ error: "Non connecté" }, { status: 401 }));
+    }
+    const loginUrl = req.nextUrl.clone();
+    loginUrl.pathname = "/login";
+    loginUrl.search = "";
     loginUrl.searchParams.set("next", pathname);
-    return NextResponse.redirect(loginUrl);
+    return finish(NextResponse.redirect(loginUrl));
   }
 
   // Pages admin : rôle admin exigé
   if (isAdminOnlyPath(pathname) && payload.role !== "admin") {
-    if (splitEnabled && mode === "client") {
-      const targetHost = env.adminHosts[0] ?? (env.adminSubdomain && env.clientSubdomain ? normalizedHost.replace(env.clientSubdomain, env.adminSubdomain) : null);
-      if (targetHost) {
-        const url = new URL(`https://${targetHost}${pathname}`);
-        url.search = req.nextUrl.search;
-        return NextResponse.redirect(url, 308);
-      }
-    }
-    return NextResponse.redirect(new URL("/", req.url));
-  }
-
-  // Compte client sur l'URL admin -> redirigé vers l'URL client
-  if (splitEnabled && mode === "admin" && payload.role === "client") {
-    const targetHost = env.clientHosts[0] ?? (env.clientSubdomain && env.adminSubdomain ? normalizedHost.replace(env.adminSubdomain, env.clientSubdomain) : null);
-    if (targetHost) {
-      const url = new URL(`https://${targetHost}${pathname}`);
-      url.search = req.nextUrl.search;
-      return NextResponse.redirect(url, 308);
-    }
+    if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
+    const home = req.nextUrl.clone();
+    home.pathname = "/";
+    home.search = "";
+    return NextResponse.redirect(home);
   }
 
   return NextResponse.next();

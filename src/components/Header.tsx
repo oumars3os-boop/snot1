@@ -36,7 +36,7 @@ export default async function Header({ user }: { user: AuthedUser }) {
         </nav>
         <div className="ml-auto flex items-center gap-3">
           <span className="hidden items-center gap-2 rounded-full border border-zinc-800 px-3 py-1 text-xs text-zinc-400 sm:flex">
-            {isAdmin && <span className="rounded-full bg-brand-600/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-300">Admin</span>}
+            <span className={"rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide " + (isAdmin ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300")}>{isAdmin ? "Administrateur" : "Client"}</span>
             {formatPhone(user.phone)}
           </span>
           <form action={async () => {

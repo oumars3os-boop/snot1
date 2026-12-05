@@ -76,22 +76,22 @@ export function isClientOnlyPath(pathname: string): boolean {
   return matchesPrefix(pathname, CLIENT_PAGE_PREFIXES) || matchesPrefix(pathname, CLIENT_API_PREFIXES);
 }
 
+// Un compte admin ne se connecte que sur l'URL administrateur, un client que sur l'URL client.
+// Sans séparation (mode "any"), tout le monde peut se connecter.
+export function roleAllowedOnHost(mode: HostMode, role: string | undefined): boolean {
+  if (mode === "admin") return role === "admin";
+  if (mode === "client") return role === "client";
+  return true;
+}
+
 export function redirectTarget(mode: HostMode, pathname: string, env: HostEnv, currentHost?: string): string | null {
-  if (mode === "admin" && isClientOnlyPath(pathname)) {
-    if (env.clientHosts[0]) return `https://${env.clientHosts[0]}${pathname}`;
-    if (env.clientSubdomain && env.adminSubdomain && currentHost) {
-      const targetHost = currentHost.replace(env.adminSubdomain, env.clientSubdomain);
-      return `https://${targetHost}${pathname}`;
-    }
-    return null;
-  }
+  // L'URL client ne donne jamais accès aux pages d'administration : renvoi vers l'URL admin.
   if (mode === "client" && isAdminOnlyPath(pathname)) {
     if (env.adminHosts[0]) return `https://${env.adminHosts[0]}${pathname}`;
     if (env.adminSubdomain && env.clientSubdomain && currentHost) {
       const targetHost = currentHost.replace(env.clientSubdomain, env.adminSubdomain);
       return `https://${targetHost}${pathname}`;
     }
-    return null;
   }
   return null;
 }

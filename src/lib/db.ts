@@ -3,7 +3,7 @@ import { Pool } from "pg";
 let pgPool: Pool | null = null;
 
 function connectionUrl(): string {
-  return process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
+  return process.env.POSTGRES_URL || process.env.POSTGRES_URL_NON_POOLING || process.env.DATABASE_URL || "";
 }
 
 function getPgPool(): Pool {

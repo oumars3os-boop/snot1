@@ -204,7 +204,7 @@ export async function replacePlaylistChannels(playlistId: number, channels: { na
   await sql`DELETE FROM playlist_channels WHERE playlist_id = ${playlistId}`;
   if (channels.length === 0) return;
 
-  const batchSize = 25;
+  const batchSize = 50;
   for (let i = 0; i < channels.length; i += batchSize) {
     const batch = channels.slice(i, i + batchSize);
     await Promise.all(
@@ -223,8 +223,16 @@ export async function listPlaylistChannels(playlistId: number): Promise<{ idx: n
 export async function replaceXtreamItems(playlistId: number, kind: "movie" | "series", items: { id: string; name: string; logo?: string; group?: string; ext?: string; year?: string }[]): Promise<void> {
   await ensureDb();
   await sql`DELETE FROM xtream_items WHERE playlist_id = ${playlistId} AND kind = ${kind}`;
-  for (const it of items) {
-    await sql`INSERT INTO xtream_items (playlist_id, kind, item_id, name, logo, "group", ext, year) VALUES (${playlistId}, ${kind}, ${it.id}, ${it.name}, ${it.logo ?? null}, ${it.group ?? null}, ${it.ext ?? null}, ${it.year ?? null}) ON CONFLICT (playlist_id, kind, item_id) DO UPDATE SET name = EXCLUDED.name, logo = EXCLUDED.logo, "group" = EXCLUDED.group, ext = EXCLUDED.ext, year = EXCLUDED.year`;
+  if (items.length === 0) return;
+
+  const batchSize = 50;
+  for (let i = 0; i < items.length; i += batchSize) {
+    const batch = items.slice(i, i + batchSize);
+    await Promise.all(
+      batch.map((it) =>
+        sql`INSERT INTO xtream_items (playlist_id, kind, item_id, name, logo, "group", ext, year) VALUES (${playlistId}, ${kind}, ${it.id}, ${it.name}, ${it.logo ?? null}, ${it.group ?? null}, ${it.ext ?? null}, ${it.year ?? null}) ON CONFLICT (playlist_id, kind, item_id) DO UPDATE SET name = EXCLUDED.name, logo = EXCLUDED.logo, "group" = EXCLUDED.group, ext = EXCLUDED.ext, year = EXCLUDED.year`
+      )
+    );
   }
 }
 export async function listXtreamItems(playlistId: number, kind: string): Promise<{ item_id: string; name: string; logo: string | null; group: string | null; ext: string | null; year: string | null }[]> {

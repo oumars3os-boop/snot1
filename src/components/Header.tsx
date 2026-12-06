@@ -1,23 +1,15 @@
 import Link from "next/link";
 import type { AuthedUser } from "@/lib/auth";
-import { formatPhone } from "@/lib/phone";
 
 export default async function Header({ user }: { user?: AuthedUser | null }) {
-  const isAdmin = user?.role === "admin";
-  const items = isAdmin
-    ? [
-        { href: "/", label: "Accueil" },
-        { href: "/movies", label: "Films" },
-        { href: "/series", label: "Séries" },
-        { href: "/playlists", label: "Playlists" },
-        { href: "/clients", label: "Clients" },
-        { href: "/sessions", label: "Appareils" },
-      ]
-    : [
-        { href: "/", label: "Chaînes" },
-        { href: "/movies", label: "Films" },
-        { href: "/series", label: "Séries" },
-      ];
+  const items = [
+    { href: "/", label: "Accueil" },
+    { href: "/playlists", label: "Playlists" },
+    { href: "/clients", label: "Clients" },
+    { href: "/sessions", label: "Appareils" },
+    { href: "/movies", label: "Films" },
+    { href: "/series", label: "Séries" },
+  ];
 
   return (
     <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur">
@@ -28,8 +20,8 @@ export default async function Header({ user }: { user?: AuthedUser | null }) {
           </span>
           <span className="flex flex-col leading-tight">
             SNOT
-            <span className={"text-[10px] font-bold uppercase tracking-wider " + (isAdmin ? "text-amber-300" : "text-emerald-300")}>
-              {isAdmin ? "Administrateur" : "Direct / Public"}
+            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+              Accès Administrateur Libre
             </span>
           </span>
         </Link>
@@ -40,32 +32,13 @@ export default async function Header({ user }: { user?: AuthedUser | null }) {
             </Link>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-3">
-          {user ? (
-            <>
-              <span className="hidden items-center gap-2 rounded-full border border-zinc-800 px-3 py-1 text-xs text-zinc-400 sm:flex">
-                <span className={"rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide " + (isAdmin ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300")}>{isAdmin ? "Administrateur" : "Client"}</span>
-                {formatPhone(user.phone)}
-              </span>
-              <form action={async () => {
-                "use server";
-                const { clearSessionCookie } = await import("@/lib/auth");
-                const { revokeSession } = await import("@/lib/db");
-                const { getCurrentUser } = await import("@/lib/auth");
-                const u = await getCurrentUser();
-                if (u) await revokeSession(u.jti);
-                await clearSessionCookie();
-                const { redirect } = await import("next/navigation");
-                redirect("/");
-              }}>
-                <button className="rounded-lg border border-zinc-800 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-900">Déconnexion</button>
-              </form>
-            </>
-          ) : (
-            <Link href="/login" className="rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand-500">
-              Espace Admin
-            </Link>
-          )}
+        <div className="ml-auto flex items-center gap-3 md:hidden">
+          <Link href="/playlists" className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-zinc-900">
+            Playlists
+          </Link>
+          <Link href="/clients" className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-zinc-900">
+            Clients
+          </Link>
         </div>
       </div>
     </header>

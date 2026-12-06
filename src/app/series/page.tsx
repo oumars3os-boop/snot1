@@ -1,4 +1,3 @@
-import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { getSeries } from "@/lib/catalog";
 import Header from "@/components/Header";
@@ -9,7 +8,6 @@ export const metadata = { title: "Séries — SNOT" };
 
 export default async function SeriesPage() {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
   const series = await getSeries();
   return (
     <>

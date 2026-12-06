@@ -1,18 +1,15 @@
-   import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
 import { authSecret } from "@/lib/secret";
 import { getHostMode, readHostEnv, redirectTarget, isAdminOnlyPath, normalizeHost, roleAllowedOnHost } from "@/lib/hosts";
 
-const PUBLIC_PAGES = ["/login", "/register"];
-const PUBLIC_API_PREFIX = "/api/auth";
+const PUBLIC_PAGES = ["/", "/movies", "/series", "/login", "/register", "/supabase-test", "/login-supabase"];
+const PUBLIC_API_PREFIXES = ["/api/auth", "/api/stream", "/api/vod", "/api/channels", "/api/series"];
 const COOKIE_NAME = "snot_token";
 
 function isPublic(pathname: string): boolean {
-  return (
-    PUBLIC_PAGES.includes(pathname) ||
-    pathname === PUBLIC_API_PREFIX ||
-    pathname.startsWith(PUBLIC_API_PREFIX + "/")
-  );
+  if (PUBLIC_PAGES.includes(pathname) || pathname.startsWith("/watch/") || pathname.startsWith("/series/")) return true;
+  return PUBLIC_API_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix + "/"));
 }
 
 interface TokenPayload { sub?: string; role?: string; jti?: string; }
@@ -30,20 +27,12 @@ export async function proxy(req: NextRequest) {
   const normalizedHost = normalizeHost(hostHeader);
   const mode = splitEnabled ? getHostMode(normalizedHost, env) : "any";
 
-  // Page d'administration ouverte sur l'URL client -> renvoi vers l'URL administrateur
   if (splitEnabled) {
     const target = redirectTarget(mode, pathname, env, normalizedHost);
     if (target) {
       const url = new URL(target);
       url.search = req.nextUrl.search;
       return NextResponse.redirect(url, 308);
-    }
-    // L'inscription admin n'existe pas sur l'URL client
-    if (mode === "client" && pathname === "/register") {
-      const url = req.nextUrl.clone();
-      url.pathname = "/login";
-      url.search = "";
-      return NextResponse.redirect(url);
     }
   }
 
@@ -58,7 +47,6 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  // Le cookie appartient à un compte qui n'a pas le droit d'être sur cette URL : on l'ignore et on l'efface
   let wrongRole = false;
   if (payload && splitEnabled && !roleAllowedOnHost(mode, payload.role)) {
     payload = null;
@@ -72,7 +60,6 @@ export async function proxy(req: NextRequest) {
   if (isPublic(pathname)) return finish(NextResponse.next());
 
   if (!payload) {
-    // API : réponse JSON plutôt qu'une redirection HTML
     if (pathname.startsWith("/api/")) {
       return finish(NextResponse.json({ error: "Non connecté" }, { status: 401 }));
     }
@@ -83,7 +70,6 @@ export async function proxy(req: NextRequest) {
     return finish(NextResponse.redirect(loginUrl));
   }
 
-  // Pages admin : rôle admin exigé
   if (isAdminOnlyPath(pathname) && payload.role !== "admin") {
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
     const home = req.nextUrl.clone();

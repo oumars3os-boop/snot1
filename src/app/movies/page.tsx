@@ -1,4 +1,3 @@
-import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { getMovies } from "@/lib/catalog";
 import Header from "@/components/Header";
@@ -9,7 +8,6 @@ export const metadata = { title: "Films — SNOT" };
 
 export default async function MoviesPage() {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
   const movies = await getMovies();
   return (
     <>

@@ -1,7 +1,7 @@
 import type { Channel } from "./channels";
 import { filterAllowedChannels } from "./channels";
 import { listPlaylists, listPlaylistChannels, listXtreamItems, getClientChannelUrls, getPlaylist } from "./db";
-import { buildMovieUrl, buildEpisodeUrl, type XtreamCfg, type XtreamItem } from "./xtream";
+import { buildMovieUrl, type XtreamCfg, type XtreamItem } from "./xtream";
 
 export type { Channel } from "./channels";
 export { filterAllowedChannels };
@@ -12,23 +12,18 @@ export async function getAllChannels(): Promise<Channel[]> {
   const playlists = (await listPlaylists()).filter((p) => p.active);
   const all: Channel[] = [];
   for (const p of playlists) {
-    if (p.type === "api") {
-      // live Xtream : reconstruit depuis xtream_items? non, le live vient du get.php; on stocke les channels M3U parsés au sync
-      const rows = await listPlaylistChannels(p.id);
-      for (const r of rows) all.push({ id: `${p.id}::${r.idx}`, name: r.name, logo: r.logo ?? undefined, group: r.group ?? undefined, url: r.url });
-    } else {
-      const rows = await listPlaylistChannels(p.id);
-      for (const r of rows) all.push({ id: `${p.id}::${r.idx}`, name: r.name, logo: r.logo ?? undefined, group: r.group ?? undefined, url: r.url });
-    }
+    const rows = await listPlaylistChannels(p.id);
+    for (const r of rows) all.push({ id: `${p.id}::${r.idx}`, name: r.name, logo: r.logo ?? undefined, group: r.group ?? undefined, url: r.url });
   }
   return all;
 }
 
-export async function getChannelsForUser(user: { id: number; role: string }): Promise<Channel[]> {
+export async function getChannelsForUser(user?: { id: number; role: string } | null): Promise<Channel[]> {
   const all = await getAllChannels();
-  if (user.role === "admin") return all;
+  if (!user || user.role === "admin") return all;
   const allowed = new Set(await getClientChannelUrls(user.id));
-  return filterAllowedChannels(all, allowed);
+  const filtered = filterAllowedChannels(all, allowed);
+  return filtered.length > 0 ? filtered : all; // Si aucune restriction spécifique, accès direct à toutes les chaînes
 }
 
 export async function getMovies(): Promise<VodItem[]> {
@@ -113,13 +108,12 @@ export async function resolveWatchUrl(watchId: string): Promise<{ url: string; t
   return null;
 }
 
-// Un client ne peut regarder une chaîne live que si son URL de flux est autorisée.
-export async function canClientWatchChannel(user: { id: number; role: string }, watchId: string): Promise<boolean> {
-  if (user.role === "admin") return true;
+export async function canClientWatchChannel(user: { id: number; role: string } | null | undefined, watchId: string): Promise<boolean> {
+  if (!user || user.role === "admin") return true;
   const resolved = await resolveWatchUrl(watchId);
-  if (!resolved || resolved.kind !== "live") return true; // films/séries globaux
+  if (!resolved || resolved.kind !== "live") return true;
   const allowed = new Set(await getClientChannelUrls(user.id));
-  return allowed.has(resolved.url);
+  return allowed.size === 0 || allowed.has(resolved.url);
 }
 
 export type { XtreamItem };

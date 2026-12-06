@@ -26,31 +26,60 @@ export interface XtreamItem { id: string; name: string; logo?: string; group?: s
 export async function fetchXtreamCatalog(c: XtreamCfg, fetchImpl: typeof fetch = fetch): Promise<{
   live: Channel[]; movies: XtreamItem[]; series: XtreamItem[];
 }> {
-  const headers = { "User-Agent": "SNOT/1.8" };
-  const get = async (action: string, extra = "") => {
-    const res = await fetchImpl(buildApiUrl(c, action, extra), { headers, cache: "no-store" });
-    if (!res.ok) throw new Error(`Xtream API ${action}: HTTP ${res.status}`);
-    return res.json();
+  const headers = {
+    "User-Agent": "IPTVSmartersPro/1.0.0 (Windows NT 10.0; Win64; x64)",
+    "Accept": "application/json, text/plain, */*",
   };
-  const liveRaw: any[] = await get("get_live_streams");
-  const vodRaw: any[] = await get("get_vod_streams");
-  const seriesRaw: any[] = await get("get_series");
-  const live: Channel[] = liveRaw.map((s, i) => ({
+
+  const get = async (action: string, extra = "") => {
+    try {
+      const res = await fetchImpl(buildApiUrl(c, action, extra), { headers, cache: "no-store" });
+      if (!res.ok) return [];
+      const json = await res.json().catch(() => []);
+      return Array.isArray(json) ? json : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const liveRaw = await get("get_live_streams");
+  const vodRaw = await get("get_vod_streams");
+  const seriesRaw = await get("get_series");
+
+  let live: Channel[] = liveRaw.map((s, i) => ({
     id: `x::${s.stream_id}`,
     name: s.name || `Chaîne ${i + 1}`,
     logo: s.stream_icon || undefined,
     group: s.category_name || undefined,
     url: buildLiveUrl(c, s.stream_id),
   }));
+
+  // Fallback M3U via get.php si player_api.php (get_live_streams) renvoie HTTP 513 ou un résultat vide
+  if (live.length === 0) {
+    try {
+      const m3uUrl = buildProviderPlaylistUrl(c);
+      const m3uRes = await fetchImpl(m3uUrl, { headers, cache: "no-store" });
+      if (m3uRes.ok) {
+        const text = await m3uRes.text();
+        const { parseM3u } = await import("./m3u");
+        live = parseM3u(text, 1);
+      }
+    } catch {
+      // Ignorer
+    }
+  }
+
   const movies: XtreamItem[] = vodRaw.map((s) => ({
     id: String(s.stream_id), name: s.name || "Film",
     logo: s.stream_icon || undefined, group: s.category_name || undefined,
     ext: s.container_extension || "mp4", year: s.year || undefined,
   }));
+
   const series: XtreamItem[] = seriesRaw.map((s) => ({
     id: String(s.series_id), name: s.name || "Série",
     logo: s.cover || undefined, group: s.category_name || undefined, year: s.releaseDate || undefined,
   }));
+
   return { live, movies, series };
 }
 
@@ -58,10 +87,11 @@ export async function fetchSeriesInfo(c: XtreamCfg, seriesId: string, fetchImpl:
   episodes: { id: string; num: number; title: string; ext: string; url: string }[];
 }> {
   const res = await fetchImpl(buildApiUrl(c, "get_series_info", `&series_id=${encodeURIComponent(seriesId)}`), {
-    headers: { "User-Agent": "SNOT/1.8" }, cache: "no-store",
+    headers: { "User-Agent": "IPTVSmartersPro/1.0.0 (Windows NT 10.0; Win64; x64)" },
+    cache: "no-store",
   });
-  if (!res.ok) throw new Error(`get_series_info: HTTP ${res.status}`);
-  const json: any = await res.json();
+  if (!res.ok) return { episodes: [] };
+  const json: any = await res.json().catch(() => ({}));
   const episodes: { id: string; num: number; title: string; ext: string; url: string }[] = [];
   for (const season of json.episodes ?? []) {
     for (const ep of season.episodes ?? []) {

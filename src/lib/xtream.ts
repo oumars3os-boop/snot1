@@ -3,22 +3,26 @@ import type { Channel } from "./channels";
 export interface XtreamCfg { server: string; username: string; password: string; }
 
 function base(c: XtreamCfg): string {
-  return c.server.replace(/\/+$/, "");
+  let s = (c.server ?? "").trim();
+  if (!s) return "";
+  if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
+  return s.replace(/\/+$/, "");
 }
+
 export function buildProviderPlaylistUrl(c: XtreamCfg): string {
-  return `${base(c)}/get.php?username=${encodeURIComponent(c.username)}&password=${encodeURIComponent(c.password)}&type=m3u_plus&output=ts`;
+  return `${base(c)}/get.php?username=${encodeURIComponent(c.username.trim())}&password=${encodeURIComponent(c.password.trim())}&type=m3u_plus&output=ts`;
 }
 export function buildApiUrl(c: XtreamCfg, action: string, extra = ""): string {
-  return `${base(c)}/player_api.php?username=${encodeURIComponent(c.username)}&password=${encodeURIComponent(c.password)}&action=${action}${extra}`;
+  return `${base(c)}/player_api.php?username=${encodeURIComponent(c.username.trim())}&password=${encodeURIComponent(c.password.trim())}&action=${action}${extra}`;
 }
 export function buildLiveUrl(c: XtreamCfg, streamId: string | number): string {
-  return `${base(c)}/live/${encodeURIComponent(c.username)}/${encodeURIComponent(c.password)}/${streamId}.ts`;
+  return `${base(c)}/live/${encodeURIComponent(c.username.trim())}/${encodeURIComponent(c.password.trim())}/${streamId}.ts`;
 }
 export function buildMovieUrl(c: XtreamCfg, streamId: string | number, ext: string): string {
-  return `${base(c)}/movie/${encodeURIComponent(c.username)}/${encodeURIComponent(c.password)}/${streamId}.${ext}`;
+  return `${base(c)}/movie/${encodeURIComponent(c.username.trim())}/${encodeURIComponent(c.password.trim())}/${streamId}.${ext}`;
 }
 export function buildEpisodeUrl(c: XtreamCfg, streamId: string | number, ext: string): string {
-  return `${base(c)}/series/${encodeURIComponent(c.username)}/${encodeURIComponent(c.password)}/${streamId}.${ext}`;
+  return `${base(c)}/series/${encodeURIComponent(c.username.trim())}/${encodeURIComponent(c.password.trim())}/${streamId}.${ext}`;
 }
 
 export interface XtreamItem { id: string; name: string; logo?: string; group?: string; ext?: string; year?: string; data?: unknown; }

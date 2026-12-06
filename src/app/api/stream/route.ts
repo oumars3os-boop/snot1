@@ -4,7 +4,7 @@ import { signTarget, verifyTarget } from "@/lib/stream";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-const UA = "SNOT/1.8";
+const UA = "IPTVSmartersPro/1.0.0 (Windows NT 10.0; Win64; x64)";
 
 function isManifest(target: string, contentType: string | null): boolean {
   if ((contentType ?? "").toLowerCase().includes("mpegurl")) return true;
@@ -15,7 +15,6 @@ function isManifest(target: string, contentType: string | null): boolean {
   }
 }
 
-// Réécrit une liste HLS : chaque segment / sous-liste repasse par le relais (adresse signée).
 function rewriteManifest(text: string, base: string): string {
   const abs = (u: string) => {
     try {
@@ -35,7 +34,6 @@ function rewriteManifest(text: string, base: string): string {
     .join("\n");
 }
 
-// Relais de lecture : l'utilisateur doit être connecté (contrôlé par le proxy Next) et l'adresse doit être signée.
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const target = verifyTarget(sp.get("u"), sp.get("e"), sp.get("s"));
@@ -71,7 +69,6 @@ export async function GET(req: NextRequest) {
     const v = upstream.headers.get(h);
     if (v) headers.set(h, v);
   }
-  // fetch décompresse automatiquement : la longueur d'origine ne serait plus exacte
   if (!upstream.headers.get("content-encoding")) {
     const len = upstream.headers.get("content-length");
     if (len) headers.set("content-length", len);

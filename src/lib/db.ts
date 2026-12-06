@@ -202,9 +202,17 @@ export async function deletePlaylist(id: number): Promise<void> {
 export async function replacePlaylistChannels(playlistId: number, channels: { name: string; logo?: string; group?: string; url: string }[]): Promise<void> {
   await ensureDb();
   await sql`DELETE FROM playlist_channels WHERE playlist_id = ${playlistId}`;
-  for (let i = 0; i < channels.length; i++) {
-    const c = channels[i];
-    await sql`INSERT INTO playlist_channels (playlist_id, idx, name, logo, "group", url) VALUES (${playlistId}, ${i}, ${c.name}, ${c.logo ?? null}, ${c.group ?? null}, ${c.url})`;
+  if (channels.length === 0) return;
+
+  const batchSize = 25;
+  for (let i = 0; i < channels.length; i += batchSize) {
+    const batch = channels.slice(i, i + batchSize);
+    await Promise.all(
+      batch.map((c, idxInBatch) => {
+        const idx = i + idxInBatch;
+        return sql`INSERT INTO playlist_channels (playlist_id, idx, name, logo, "group", url) VALUES (${playlistId}, ${idx}, ${c.name}, ${c.logo ?? null}, ${c.group ?? null}, ${c.url})`;
+      })
+    );
   }
 }
 export async function listPlaylistChannels(playlistId: number): Promise<{ idx: number; name: string; logo: string | null; group: string | null; url: string }[]> {

@@ -479,13 +479,19 @@ export async function queryChannelsPage(o: CatalogQuery) {
   if (o.q) { where += ` AND LOWER(pc.name) LIKE ? ESCAPE '\\'`; args.push(`%${likeEsc(o.q.toLowerCase())}%`); }
   if (o.group) { where += ` AND pc."group" = ?`; args.push(o.group); }
   const from = `FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id ${where}`;
-  const [rows, cnt] = await Promise.all([
-    q(`SELECT pc.playlist_id, pc.idx, pc.name, pc.logo, pc."group" AS grp ${from} ORDER BY pc.playlist_id, pc.idx LIMIT ? OFFSET ?`, [...args, o.limit, o.offset]),
-    q(`SELECT COUNT(*) AS n ${from}`, args),
-  ]);
+  const rows = await q(`SELECT pc.playlist_id, pc.idx, pc.name, pc.logo, pc."group" AS grp, pc.url ${from} ORDER BY pc.playlist_id, pc.idx`, args);
+
+  const rawChannels = rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string }));
+  const { deduplicateAndPrioritizeChannels, sortChannels } = await import("./channels");
+  const processed = sortChannels(deduplicateAndPrioritizeChannels(rawChannels));
+
+  const start = o.offset;
+  const end = start + o.limit;
+  const sliced = processed.slice(start, end);
+
   return {
-    total: Number(cnt[0]?.n ?? 0),
-    items: rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined })),
+    total: processed.length,
+    items: sliced.map((c) => ({ id: c.id, name: c.name, logo: c.logo, group: c.group })),
   };
 }
 export async function listChannelGroups(clientId?: number | null): Promise<string[]> {

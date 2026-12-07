@@ -3,7 +3,8 @@ export interface Channel {
   name: string;
   logo?: string;
   group?: string;
-  url: string;       // URL du flux
+  url: string;       // URL du flux principal (meilleure qualité)
+  fallbackUrls?: string[]; // Versions alternatives (HD, SD) pour basculement automatique en cas d'échec
 }
 
 export function normalizeChannelName(name: string): string {
@@ -15,9 +16,9 @@ export function normalizeChannelName(name: string): string {
     .toUpperCase();
 }
 
-// Élimine les doublons et sélectionne en priorité la version UHD / FHD
+// Détection intelligente des doublons et sélection de la meilleure qualité (UHD > HD > SD)
 export function deduplicateAndPrioritizeChannels(channels: Channel[]): Channel[] {
-  const map = new Map<string, { channel: Channel; score: number }>();
+  const map = new Map<string, { channel: Channel; score: number; allUrls: string[] }>();
 
   const getScore = (c: Channel) => {
     const text = `${c.name} ${c.group ?? ""}`.toUpperCase();
@@ -32,15 +33,26 @@ export function deduplicateAndPrioritizeChannels(channels: Channel[]): Channel[]
     if (!norm) continue;
     const score = getScore(c);
     const existing = map.get(norm);
-    if (!existing || score > existing.score) {
-      map.set(norm, { channel: c, score });
+    if (!existing) {
+      map.set(norm, { channel: { ...c }, score, allUrls: [c.url] });
+    } else {
+      existing.allUrls.push(c.url);
+      if (score > existing.score) {
+        map.set(norm, {
+          channel: { ...c, fallbackUrls: existing.allUrls },
+          score,
+          allUrls: existing.allUrls,
+        });
+      } else {
+        existing.channel.fallbackUrls = existing.allUrls;
+      }
     }
   }
 
   return Array.from(map.values()).map((item) => item.channel);
 }
 
-// Trie et affiche en priorité les chaînes en français
+// Trie et affiche en priorité les chaînes en français au début
 export function sortChannels(channels: Channel[]): Channel[] {
   const isFrench = (c: Channel) => {
     const text = `${c.name} ${c.group ?? ""}`.toUpperCase();
@@ -76,5 +88,5 @@ export function sortChannels(channels: Channel[]): Channel[] {
 }
 
 export function filterAllowedChannels(all: Channel[], allowed: Set<string>): Channel[] {
-  return all.filter((c) => allowed.has(c.url));
+  return all.filter((c) => allowed.has(c.url) || (c.fallbackUrls && c.fallbackUrls.some((u) => allowed.has(u))));
 }

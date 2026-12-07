@@ -10,13 +10,20 @@ export interface VodItem { id: string; title: string; logo?: string; group?: str
 
 export async function getAllChannels(): Promise<Channel[]> {
   try {
-    const playlists = (await listPlaylists().catch(() => [])).filter((p) => p.active);
-    const all: Channel[] = [];
-    for (const p of playlists) {
-      const rows = await listPlaylistChannels(p.id).catch(() => []);
-      for (const r of rows) all.push({ id: `${p.id}::${r.idx}`, name: r.name, logo: r.logo ?? undefined, group: r.group ?? undefined, url: r.url });
-    }
-    return all;
+    const playlists = (await listPlaylists().catch(() => [])).filter((p) => Number(p.active) !== 0);
+    const results = await Promise.all(
+      playlists.map(async (p) => {
+        const rows = await listPlaylistChannels(p.id).catch(() => []);
+        return rows.map((r): Channel => ({
+          id: `${p.id}::${r.idx}`,
+          name: r.name,
+          logo: r.logo ?? undefined,
+          group: r.group ?? undefined,
+          url: r.url,
+        }));
+      })
+    );
+    return results.flat();
   } catch {
     return [];
   }
@@ -37,20 +44,23 @@ export async function getChannelsForUser(user?: { id: number; role: string } | n
 
 export async function getMovies(): Promise<VodItem[]> {
   try {
-    const out: VodItem[] = [];
-    const playlists = (await listPlaylists().catch(() => [])).filter((x) => x.active && x.type === "api" && x.server && x.username && x.password);
-    for (const p of playlists) {
-      const cfg: XtreamCfg = { server: p.server!, username: p.username!, password: p.password! };
-      const items = await listXtreamItems(p.id, "movie").catch(() => []);
-      for (const it of items) {
-        out.push({
-          id: `movie::${it.item_id}`, title: it.name, logo: it.logo ?? undefined,
-          group: it.group ?? undefined, year: it.year ?? undefined,
-          url: buildMovieUrl(cfg, it.item_id, it.ext || "mp4"), kind: "movie",
-        });
-      }
-    }
-    return out;
+    const playlists = (await listPlaylists().catch(() => [])).filter((x) => Number(x.active) !== 0 && x.type === "api" && x.server && x.username && x.password);
+    const results = await Promise.all(
+      playlists.map(async (p) => {
+        const cfg: XtreamCfg = { server: p.server!, username: p.username!, password: p.password! };
+        const items = await listXtreamItems(p.id, "movie").catch(() => []);
+        return items.map((it): VodItem => ({
+          id: `movie::${it.item_id}`,
+          title: it.name,
+          logo: it.logo ?? undefined,
+          group: it.group ?? undefined,
+          year: it.year ?? undefined,
+          url: buildMovieUrl(cfg, it.item_id, it.ext || "mp4"),
+          kind: "movie",
+        }));
+      })
+    );
+    return results.flat();
   } catch {
     return [];
   }
@@ -59,15 +69,20 @@ export async function getMovies(): Promise<VodItem[]> {
 export interface SeriesItem { id: string; title: string; logo?: string; group?: string; year?: string; }
 export async function getSeries(): Promise<SeriesItem[]> {
   try {
-    const out: SeriesItem[] = [];
-    const playlists = (await listPlaylists().catch(() => [])).filter((x) => x.active && x.type === "api");
-    for (const p of playlists) {
-      const items = await listXtreamItems(p.id, "series").catch(() => []);
-      for (const it of items) {
-        out.push({ id: `series::${it.item_id}`, title: it.name, logo: it.logo ?? undefined, group: it.group ?? undefined, year: it.year ?? undefined });
-      }
-    }
-    return out;
+    const playlists = (await listPlaylists().catch(() => [])).filter((x) => Number(x.active) !== 0 && x.type === "api");
+    const results = await Promise.all(
+      playlists.map(async (p) => {
+        const items = await listXtreamItems(p.id, "series").catch(() => []);
+        return items.map((it): SeriesItem => ({
+          id: `series::${it.item_id}`,
+          title: it.name,
+          logo: it.logo ?? undefined,
+          group: it.group ?? undefined,
+          year: it.year ?? undefined,
+        }));
+      })
+    );
+    return results.flat();
   } catch {
     return [];
   }
@@ -76,7 +91,7 @@ export async function getSeries(): Promise<SeriesItem[]> {
 export async function getSeriesEpisodes(seriesWatchId: string): Promise<VodItem[]> {
   try {
     const itemId = seriesWatchId.replace(/^series::/, "");
-    const playlists = (await listPlaylists().catch(() => [])).filter((x) => x.active && x.type === "api" && x.server && x.username && x.password);
+    const playlists = (await listPlaylists().catch(() => [])).filter((x) => Number(x.active) !== 0 && x.type === "api" && x.server && x.username && x.password);
     for (const p of playlists) {
       const items = await listXtreamItems(p.id, "series").catch(() => []);
       if (items.some((i) => i.item_id === itemId)) {
@@ -98,7 +113,7 @@ export async function resolveWatchUrl(watchId: string): Promise<{ url: string; t
   try {
     if (watchId.startsWith("movie::")) {
       const itemId = watchId.slice("movie::".length);
-      const playlists = (await listPlaylists().catch(() => [])).filter((x) => x.active && x.type === "api" && x.server && x.username && x.password);
+      const playlists = (await listPlaylists().catch(() => [])).filter((x) => Number(x.active) !== 0 && x.type === "api" && x.server && x.username && x.password);
       for (const p of playlists) {
         const items = await listXtreamItems(p.id, "movie").catch(() => []);
         const it = items.find((i) => i.item_id === itemId);
@@ -111,7 +126,7 @@ export async function resolveWatchUrl(watchId: string): Promise<{ url: string; t
     }
     if (watchId.startsWith("ep::")) {
       const [, seriesId, epId] = watchId.split("::");
-      const playlists = (await listPlaylists().catch(() => [])).filter((x) => x.active && x.type === "api" && x.server && x.username && x.password);
+      const playlists = (await listPlaylists().catch(() => [])).filter((x) => Number(x.active) !== 0 && x.type === "api" && x.server && x.username && x.password);
       for (const p of playlists) {
         const items = await listXtreamItems(p.id, "series").catch(() => []);
         if (items.some((i) => i.item_id === seriesId)) {
@@ -127,7 +142,7 @@ export async function resolveWatchUrl(watchId: string): Promise<{ url: string; t
     const m = /^(\d+)::(\d+)$/.exec(watchId);
     if (m) {
       const p = await getPlaylist(Number(m[1])).catch(() => null);
-      if (!p || !p.active) return null;
+      if (!p || Number(p.active) === 0) return null;
       const rows = await listPlaylistChannels(p.id).catch(() => []);
       const row = rows.find((r) => r.idx === Number(m[2]));
       if (!row) return null;

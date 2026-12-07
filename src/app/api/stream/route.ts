@@ -51,6 +51,7 @@ export async function GET(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Flux injoignable" }, { status: 502 });
   }
+
   if (!upstream.ok && upstream.status !== 206) {
     return NextResponse.json({ error: `Le fournisseur a répondu ${upstream.status}` }, { status: 502 });
   }
@@ -64,14 +65,15 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  // Streaming natif Edge sans buffer en mémoire (Web Streams API)
   const headers = new Headers({ "Cache-Control": "private, no-store" });
-  for (const h of ["content-type", "content-range", "accept-ranges"]) {
+  for (const h of ["content-type", "content-range", "accept-ranges", "content-length", "content-encoding"]) {
     const v = upstream.headers.get(h);
     if (v) headers.set(h, v);
   }
-  if (!upstream.headers.get("content-encoding")) {
-    const len = upstream.headers.get("content-length");
-    if (len) headers.set("content-length", len);
-  }
-  return new Response(upstream.body, { status: upstream.status, headers });
+
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers,
+  });
 }

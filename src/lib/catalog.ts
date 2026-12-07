@@ -8,7 +8,16 @@ export { filterAllowedChannels };
 
 export interface VodItem { id: string; title: string; logo?: string; group?: string; year?: string; url: string; kind: "movie" | "episode"; }
 
+let channelsCache: { data: Channel[]; timestamp: number } | null = null;
+let moviesCache: { data: VodItem[]; timestamp: number } | null = null;
+let seriesCache: { data: SeriesItem[]; timestamp: number } | null = null;
+const CACHE_TTL = 5 * 60 * 1000; // 5 minutes de cache persistant en mémoire
+
 export async function getAllChannels(): Promise<Channel[]> {
+  const now = Date.now();
+  if (channelsCache && now - channelsCache.timestamp < CACHE_TTL) {
+    return channelsCache.data;
+  }
   try {
     const playlists = (await listPlaylists().catch(() => [])).filter((p) => Number(p.active) !== 0);
     const results = await Promise.all(
@@ -23,9 +32,11 @@ export async function getAllChannels(): Promise<Channel[]> {
         }));
       })
     );
-    return results.flat();
+    const data = results.flat();
+    channelsCache = { data, timestamp: now };
+    return data;
   } catch {
-    return [];
+    return channelsCache?.data ?? [];
   }
 }
 
@@ -43,6 +54,10 @@ export async function getChannelsForUser(user?: { id: number; role: string } | n
 }
 
 export async function getMovies(): Promise<VodItem[]> {
+  const now = Date.now();
+  if (moviesCache && now - moviesCache.timestamp < CACHE_TTL) {
+    return moviesCache.data;
+  }
   try {
     const playlists = (await listPlaylists().catch(() => [])).filter((x) => Number(x.active) !== 0 && x.type === "api" && x.server && x.username && x.password);
     const results = await Promise.all(
@@ -60,14 +75,20 @@ export async function getMovies(): Promise<VodItem[]> {
         }));
       })
     );
-    return results.flat();
+    const data = results.flat();
+    moviesCache = { data, timestamp: now };
+    return data;
   } catch {
-    return [];
+    return moviesCache?.data ?? [];
   }
 }
 
 export interface SeriesItem { id: string; title: string; logo?: string; group?: string; year?: string; }
 export async function getSeries(): Promise<SeriesItem[]> {
+  const now = Date.now();
+  if (seriesCache && now - seriesCache.timestamp < CACHE_TTL) {
+    return seriesCache.data;
+  }
   try {
     const playlists = (await listPlaylists().catch(() => [])).filter((x) => Number(x.active) !== 0 && x.type === "api");
     const results = await Promise.all(
@@ -82,9 +103,11 @@ export async function getSeries(): Promise<SeriesItem[]> {
         }));
       })
     );
-    return results.flat();
+    const data = results.flat();
+    seriesCache = { data, timestamp: now };
+    return data;
   } catch {
-    return [];
+    return seriesCache?.data ?? [];
   }
 }
 

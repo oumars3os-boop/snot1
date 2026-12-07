@@ -82,6 +82,12 @@ export function ensureDb(): Promise<void> {
           channel_url TEXT NOT NULL,
           PRIMARY KEY (client_id, channel_url)
         )`;
+        await sql`CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone)`;
+        await sql`CREATE INDEX IF NOT EXISTS idx_playlists_active ON playlists(active)`;
+        await sql`CREATE INDEX IF NOT EXISTS idx_playlist_channels_pid ON playlist_channels(playlist_id)`;
+        await sql`CREATE INDEX IF NOT EXISTS idx_xtream_items_pid_kind ON xtream_items(playlist_id, kind)`;
+        await sql`CREATE INDEX IF NOT EXISTS idx_client_channels_client ON client_channels(client_id)`;
+        await sql`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`;
       } catch {
         // Non-bloquant
       }

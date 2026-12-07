@@ -41,7 +41,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
   const favoriteChannels = items.filter((c) => favIds.includes(c.id));
   const autoPlayChannel = favoriteChannels.find((c) => c.id === lastWatchedId) || favoriteChannels[0] || (items.find((c) => c.id === lastWatchedId) || items[0]);
 
-  // Compte à rebours 0 -> 3 secondes déclenché UNIQUEMENT sur l'option "Favoris"
+  // Compte à rebours automatique 3 -> 2 -> 1 déclenché UNIQUEMENT sur l'option "Favoris" à chaque entrée
   useEffect(() => {
     try {
       const returned = sessionStorage.getItem("snot_returned_menu");
@@ -54,15 +54,16 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
       // Ignorer
     }
 
-    setCountdown(0);
-    let count = 0;
+    setCountdown(3);
+    let count = 3;
     timerRef.current = setInterval(() => {
-      count += 1;
-      setCountdown(count);
-      if (count >= 3) {
+      count -= 1;
+      if (count <= 0) {
         if (timerRef.current) clearInterval(timerRef.current);
         setCountdown(null);
         router.push(`/watch/${encodeURIComponent(autoPlayChannel.id)}`);
+      } else {
+        setCountdown(count);
       }
     }, 1000);
 
@@ -74,12 +75,20 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
   function cancelTimer() {
     if (timerRef.current) clearInterval(timerRef.current);
     setCountdown(null);
+    try {
+      sessionStorage.setItem("snot_returned_menu", "true");
+    } catch {
+      // Ignorer
+    }
   }
 
   function selectTab(t: "favorites" | "all") {
     cancelTimer();
     setTab(t);
     try {
+      if (t === "favorites") {
+        sessionStorage.removeItem("snot_returned_menu");
+      }
       localStorage.setItem("snot_tab_chosen", "true");
     } catch {
       // Ignorer
@@ -117,8 +126,8 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
             onClick={cancelTimer}
             className="flex items-center justify-center gap-2 rounded-xl bg-amber-500/20 border border-amber-500/50 px-5 py-3 text-xs sm:text-sm font-bold text-amber-300 hover:bg-amber-500/30 transition animate-pulse focus:outline-none focus:ring-4 focus:ring-amber-500"
           >
-            {countdown !== null ? (
-              <span>⏳ Lancement automatique dans {countdown}/3s... ({autoPlayChannel.name})</span>
+            {countdown !== null && countdown > 0 ? (
+              <span>⏳ Lancement automatique 4K/8K dans {countdown}s... ({autoPlayChannel.name})</span>
             ) : (
               <span>▶️ Lancer en plein écran 4K/8K ({autoPlayChannel.name})</span>
             )}
@@ -132,8 +141,8 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h2 className="text-xl font-bold text-white">Vos chaînes favorites ({favoriteChannels.length})</h2>
             <p className="text-xs sm:text-sm text-zinc-400">
-              {countdown !== null
-                ? `⏳ Lancement automatique : ${countdown}/3 sec`
+              {countdown !== null && countdown > 0
+                ? `⏳ Lancement automatique en cours... (${countdown}s)`
                 : "Cliquez sur ⭐ sur n'importe quelle chaîne pour l'ajouter ou la retirer."}
             </p>
           </div>

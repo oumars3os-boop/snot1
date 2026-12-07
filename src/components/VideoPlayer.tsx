@@ -7,12 +7,22 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Empêcher la pause sur les chaînes en direct (comportement de vraie TV)
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (isHls && (e.code === "Space" || e.key === " " || e.key === "MediaPlayPause" || e.key === "MediaPause")) {
+        e.preventDefault(); // Interdit la pause sur le direct
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isHls]);
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     setError(null);
 
-    // Garantir le son actif à 100% et non muet dès le départ
     video.muted = false;
     video.volume = 1.0;
 
@@ -28,14 +38,11 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       const p = video.play();
       if (p !== undefined) {
         p.catch(() => {
-          // Fallback anti-blocage autoplay : relance immédiate avec réactivation du son
           video.muted = false;
           video.volume = 1.0;
           video.play().catch(() => {
-            // Dernier recours si le navigateur bloque strictement l'audio sans interaction
             video.muted = true;
             video.play().catch(() => {});
-            // Réactiver le son dès la première interaction utilisateur
             const enableAudio = () => {
               if (video) {
                 video.muted = false;
@@ -54,6 +61,16 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       }
     };
 
+    const unlockAudio = () => {
+      if (video) {
+        video.muted = false;
+        video.volume = 1.0;
+      }
+    };
+
+    window.addEventListener("click", unlockAudio, { once: true });
+    window.addEventListener("keydown", unlockAudio, { once: true });
+
     (async () => {
       if (!isHls || video.canPlayType("application/vnd.apple.mpegurl")) {
         video.src = url;
@@ -66,21 +83,22 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         setError("Ce navigateur ne sait pas lire les flux en direct.");
         return;
       }
+      // Configuration ultra-rapide pour zapping instantané et zéro écran noir
       hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
-        liveSyncDurationCount: 2,
-        liveMaxLatencyDurationCount: 6,
-        maxBufferLength: 15,
-        maxMaxBufferLength: 30,
-        maxBufferSize: 25 * 1000 * 1000,
-        backBufferLength: 10,
-        manifestLoadingTimeOut: 12000,
-        manifestLoadingMaxRetry: 4,
-        levelLoadingMaxRetry: 4,
-        fragLoadingTimeOut: 15000,
-        fragLoadingMaxRetry: 5,
-        fragLoadingMaxRetryTimeout: 500,
+        liveSyncDurationCount: 1,
+        liveMaxLatencyDurationCount: 4,
+        maxBufferLength: 10,
+        maxMaxBufferLength: 20,
+        maxBufferSize: 20 * 1000 * 1000,
+        backBufferLength: 5,
+        manifestLoadingTimeOut: 8000,
+        manifestLoadingMaxRetry: 5,
+        levelLoadingMaxRetry: 5,
+        fragLoadingTimeOut: 10000,
+        fragLoadingMaxRetry: 6,
+        fragLoadingMaxRetryTimeout: 400,
       });
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -89,10 +107,10 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
 
       hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
         if (!data?.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 5) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 6) {
           netRetries++;
-          setTimeout(() => !cancelled && hls?.startLoad(), 800 * netRetries);
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 4) {
+          setTimeout(() => !cancelled && hls?.startLoad(), 500 * netRetries);
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 5) {
           mediaRetries++;
           hls.recoverMediaError();
         } else {
@@ -104,14 +122,20 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       hls.loadSource(url);
       hls.attachMedia(video);
 
-      // Watchdog anti-freeze
+      // Watchdog anti-freeze ultra-réactif
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {
-        if (!video || video.paused || video.ended) return;
+        if (!video || video.paused || video.ended) {
+          if (isHls && video && video.paused && !cancelled) {
+            // Empêcher toute pause sur le direct : relancer immédiatement
+            video.play().catch(() => {});
+          }
+          return;
+        }
         if (video.currentTime === lastTime) {
           stuckCount++;
-          if (stuckCount >= 3) {
+          if (stuckCount >= 2) {
             stuckCount = 0;
             if (hls) {
               hls.recoverMediaError();
@@ -124,12 +148,14 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
           stuckCount = 0;
           lastTime = video.currentTime;
         }
-      }, 1000);
+      }, 800);
     })();
 
     return () => {
       cancelled = true;
       if (watchdogInterval) clearInterval(watchdogInterval);
+      window.removeEventListener("click", unlockAudio);
+      window.removeEventListener("keydown", unlockAudio);
       hls?.destroy();
       video.pause();
       video.removeAttribute("src");
@@ -139,14 +165,20 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
 
   const unsupported = !isHls && ext && BAD_BROWSER_EXT.includes(ext.toLowerCase());
   return (
-    <div className="relative">
+    <div className="relative h-full w-full bg-black flex items-center justify-center">
       <video
         ref={videoRef}
-        controls
+        controls={!isHls} // Pas de contrôles (pas de barre de pause/seek) sur les chaînes en direct
         autoPlay
         playsInline
         poster={poster}
         preload="auto"
+        onPlay={(e) => {
+          // Forcer la lecture en cas de tentative de pause sur le direct
+          if (isHls && e.currentTarget.paused) {
+            e.currentTarget.play().catch(() => {});
+          }
+        }}
         onError={() =>
           setError(
             unsupported
@@ -154,9 +186,9 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
               : "Impossible de lire cette vidéo (fichier introuvable ou refusé par le fournisseur)."
           )
         }
-        className="aspect-video w-full rounded-xl bg-black shadow-2xl"
+        className="h-full w-full object-contain bg-black"
       />
-      {error && <p className="mt-2 text-sm text-red-400">{error}</p>}
+      {error && <p className="absolute bottom-4 left-4 z-30 text-sm text-red-400 bg-black/80 px-3 py-1 rounded">{error}</p>}
     </div>
   );
 }

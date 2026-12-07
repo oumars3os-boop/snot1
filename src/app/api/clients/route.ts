@@ -8,19 +8,22 @@ export async function GET() {
   return NextResponse.json({ clients: await listClients() });
 }
 
-// L'admin crée les comptes clients (numéro + mot de passe + durée d'abonnement).
+// L'admin crée les comptes clients (nom, email, téléphone, mot de passe + durée d'abonnement).
 export async function POST(req: NextRequest) {
   if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
   try {
     const body = await req.json();
     const phone = normalizePhone(String(body.phone ?? ""));
     const password = String(body.password ?? "");
+    const name = String(body.name ?? "").trim();
+    const email = String(body.email ?? "").trim();
     const months = Number(body.months ?? 1);
+
     if (!isValidPhone(phone)) return NextResponse.json({ error: "Numéro invalide" }, { status: 400 });
     if (password.length < 6) return NextResponse.json({ error: "Mot de passe trop court (6 min)" }, { status: 400 });
     if (await getUserByPhone(phone)) return NextResponse.json({ error: "Numéro déjà utilisé" }, { status: 409 });
 
-    const user = await createUser(phone, await hashPassword(password), "client");
+    const user = await createUser(phone, await hashPassword(password), "client", name || undefined, email || undefined);
     if (months > 0 && months <= 12) {
       await updateClientExpiration(user.id, months);
     }

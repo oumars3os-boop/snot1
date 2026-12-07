@@ -190,9 +190,13 @@ export function ensureDb(): Promise<void> {
         await pg().query(stmts.join(";\n"));
         await migratePg().catch((e) => console.error("Migration PG ignorée :", e?.message));
         await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS expires_at TEXT`).catch(() => {});
+        await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS name TEXT`).catch(() => {});
+        await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT`).catch(() => {});
       } else {
         await libsql().executeMultiple(stmts.join(";\n"));
         await libsql().execute(`ALTER TABLE users ADD COLUMN expires_at TEXT`).catch(() => {});
+        await libsql().execute(`ALTER TABLE users ADD COLUMN name TEXT`).catch(() => {});
+        await libsql().execute(`ALTER TABLE users ADD COLUMN email TEXT`).catch(() => {});
       }
     })().catch((e) => {
       g.__snotInit = undefined; // on retentera à la prochaine requête
@@ -213,12 +217,23 @@ export function iso(v: any): string {
 const likeEsc = (s: string) => s.replace(/[\\%_]/g, (m) => "\\" + m);
 
 // ── Types ────────────────────────────────────────────────────────────────────
-export interface UserRow { id: number; phone: string; password_hash: string; role: "admin" | "client"; expires_at: string | null; created_at: string; }
+export interface UserRow {
+  id: number;
+  phone: string;
+  name: string | null;
+  email: string | null;
+  password_hash: string;
+  role: "admin" | "client";
+  expires_at: string | null;
+  created_at: string;
+}
 export interface SessionRow { jti: string; user_id: number; device: string | null; ip: string | null; created_at: string; revoked: number; }
 export interface PlaylistRow { id: number; name: string; type: string; url: string | null; server: string | null; username: string | null; password: string | null; raw: string | null; active: number; created_at: string; }
 export interface ClientRow {
   id: number;
   phone: string;
+  name: string | null;
+  email: string | null;
   role: string;
   expiresAt: string | null;
   createdAt: string;
@@ -240,9 +255,10 @@ export async function getUserById(id: number): Promise<UserRow | null> {
   await ensureDb();
   return ((await q(`SELECT * FROM users WHERE id = ?`, [id]))[0] as UserRow) ?? null;
 }
-export async function createUser(phone: string, passwordHash: string, role: "admin" | "client"): Promise<UserRow> {
+export async function createUser(phone: string, passwordHash: string, role: "admin" | "client", name?: string, email?: string): Promise<UserRow> {
   await ensureDb();
-  const r = await q(`INSERT INTO users (phone, password_hash, role) VALUES (?, ?, ?) RETURNING *`, [phone, passwordHash, role]);
+  await q(`INSERT INTO users (phone, password_hash, role, name, email) VALUES (?, ?, ?, ?, ?)`, [phone, passwordHash, role, name || null, email || null]);
+  const r = await q(`SELECT * FROM users WHERE phone = ?`, [phone]);
   if (!r[0]) throw new Error("Création du compte impossible (la base n'a rien renvoyé).");
   return r[0] as UserRow;
 }
@@ -263,9 +279,9 @@ export async function blockClient(clientId: number): Promise<void> {
 export async function listClients(): Promise<ClientRow[]> {
   await ensureDb();
   const clients = await q(`
-    SELECT u.id, u.phone, u.role, u.expires_at, u.created_at, COUNT(cc.channel_url) AS channel_count
+    SELECT u.id, u.phone, u.name, u.email, u.role, u.expires_at, u.created_at, COUNT(cc.channel_url) AS channel_count
     FROM users u LEFT JOIN client_channels cc ON cc.client_id = u.id
-    GROUP BY u.id, u.phone, u.role, u.expires_at, u.created_at ORDER BY u.id DESC`);
+    GROUP BY u.id, u.phone, u.name, u.email, u.role, u.expires_at, u.created_at ORDER BY u.id DESC`);
 
   const out: ClientRow[] = [];
   for (const c of clients) {
@@ -276,6 +292,8 @@ export async function listClients(): Promise<ClientRow[]> {
     out.push({
       id: c.id,
       phone: c.phone,
+      name: c.name || null,
+      email: c.email || null,
       role: c.role || "client",
       expiresAt: c.expires_at ? iso(c.expires_at) : null,
       createdAt: iso(c.created_at),

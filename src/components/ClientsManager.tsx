@@ -4,11 +4,13 @@ import Link from "next/link";
 import { formatPhone } from "@/lib/phone";
 
 interface SessionInfo { jti: string; device: string | null; ip: string | null; createdAt: string; }
-interface Client { id: number; phone: string; role: string; expiresAt: string | null; createdAt: string; channelCount: number; activeSessions: SessionInfo[]; }
+interface Client { id: number; phone: string; name: string | null; email: string | null; role: string; expiresAt: string | null; createdAt: string; channelCount: number; activeSessions: SessionInfo[]; }
 
 export default function ClientsManager() {
   const [items, setItems] = useState<Client[]>([]);
   const [phone, setPhone] = useState("");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [months, setMonths] = useState(1);
   const [error, setError] = useState<string | null>(null);
@@ -23,15 +25,19 @@ export default function ClientsManager() {
   async function add(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true); setError(null);
-    const res = await fetch("/api/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone, password, months }) });
+    const res = await fetch("/api/clients", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone, name, email, password, months }),
+    });
     const data = await res.json().catch(() => ({}));
     setBusy(false);
     if (!res.ok) { setError(data.error ?? "Erreur"); return; }
-    setPhone(""); setPassword("");
+    setPhone(""); setName(""); setEmail(""); setPassword("");
     await load();
   }
   async function remove(id: number) {
-    if (!confirm("Supprimer ce compte ?")) return;
+    if (!confirm("Supprimer ce compte client ?")) return;
     await fetch(`/api/clients/${id}`, { method: "DELETE" });
     await load();
   }
@@ -60,18 +66,25 @@ export default function ClientsManager() {
   const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-brand-500";
   return (
     <div className="space-y-6">
-      <form onSubmit={add} className="flex flex-col gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-4 sm:flex-row">
-        <input className={input} placeholder="+225 07 12 34 56 78" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
-        <input className={input} type="password" placeholder="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} />
-        <select className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none text-zinc-300" value={months} onChange={(e) => setMonths(Number(e.target.value))}>
-          <option value={1}>1 mois</option>
-          <option value={3}>3 mois</option>
-          <option value={6}>6 mois</option>
-          <option value={12}>12 mois</option>
-        </select>
-        <button disabled={busy} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
-          {busy ? "…" : "Créer le client"}
-        </button>
+      <form onSubmit={add} className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 space-y-3">
+        <h2 className="text-sm font-semibold text-zinc-300">Ajouter un nouveau compte client</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          <input className={input} placeholder="Nom et prénom" value={name} onChange={(e) => setName(e.target.value)} />
+          <input className={input} type="email" placeholder="Adresse e-mail" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input className={input} placeholder="Téléphone (+225...)" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <input className={input} type="password" placeholder="Mot de passe (6 min)" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </div>
+        <div className="flex items-center gap-2">
+          <select className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none text-zinc-300" value={months} onChange={(e) => setMonths(Number(e.target.value))}>
+            <option value={1}>1 mois d'abonnement</option>
+            <option value={3}>3 mois d'abonnement</option>
+            <option value={6}>6 mois d'abonnement</option>
+            <option value={12}>12 mois d'abonnement</option>
+          </select>
+          <button disabled={busy} className="rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50 ml-auto">
+            {busy ? "…" : "Enregistrer le client"}
+          </button>
+        </div>
       </form>
       {error && <p className="text-sm text-red-400">{error}</p>}
       <div className="space-y-3">
@@ -80,9 +93,9 @@ export default function ClientsManager() {
           return (
             <div key={c.id} className={`flex flex-col gap-2 rounded-xl border p-4 ${isExpired ? "border-red-900/50 bg-red-950/20" : "border-zinc-800 bg-zinc-900"}`}>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-2">
-                    <p className="text-sm font-bold">{formatPhone(c.phone)}</p>
+                    <p className="text-base font-bold text-white">{c.name || "Sans nom"}</p>
                     <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${c.role === "admin" ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}`}>
                       {c.role}
                     </span>
@@ -92,7 +105,11 @@ export default function ClientsManager() {
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 text-xs text-zinc-400">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400">
+                    <span>📞 {formatPhone(c.phone)}</span>
+                    {c.email && <span>✉️ {c.email}</span>}
+                  </div>
+                  <p className="text-xs text-zinc-500">
                     Créé le {new Date(c.createdAt).toLocaleDateString("fr-FR")} ·{" "}
                     {c.expiresAt ? (
                       <span className={isExpired ? "text-red-400 font-semibold" : "text-emerald-400"}>

@@ -1,4 +1,6 @@
+import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { isVodEnabledForClient } from "@/lib/db";
 import { pageMovies } from "@/lib/catalog";
 import { readParams, type SP } from "@/lib/params";
 import Header from "@/components/Header";
@@ -12,6 +14,10 @@ export const metadata = { title: "Films — SNOT" };
 
 export default async function MoviesPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await getCurrentUser();
+  if (user && user.role === "client" && !(await isVodEnabledForClient(user.id))) {
+    redirect("/?error=" + encodeURIComponent("Cette option n'est pas disponible sur votre compte."));
+  }
+
   const { q, group, page } = readParams(await searchParams);
   let data: Awaited<ReturnType<typeof pageMovies>> | null = null;
   let error: string | null = null;

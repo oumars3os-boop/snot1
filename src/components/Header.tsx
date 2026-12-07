@@ -1,14 +1,15 @@
 import Link from "next/link";
 import type { AuthedUser } from "@/lib/auth";
+import { isVodEnabledForClient } from "@/lib/db";
 import LogoutButton from "./LogoutButton";
 
-export default function Header({ user }: { user?: AuthedUser | null }) {
+export default async function Header({ user }: { user?: AuthedUser | null }) {
   const isAdmin = user?.role === "admin";
+  const vodAllowed = isAdmin || (user ? await isVodEnabledForClient(user.id) : true);
   const items = [
     { href: "/", label: "Accueil" },
     ...(isAdmin ? [{ href: "/playlists", label: "Playlists" }, { href: "/clients", label: "Clients" }, { href: "/sessions", label: "Appareils" }] : []),
-    { href: "/movies", label: "Films" },
-    { href: "/series", label: "Séries" },
+    ...(vodAllowed ? [{ href: "/movies", label: "Films" }, { href: "/series", label: "Séries" }] : []),
   ];
   const link = "whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100";
   return (

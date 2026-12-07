@@ -4,7 +4,7 @@ import Link from "next/link";
 import { formatPhone } from "@/lib/phone";
 
 interface SessionInfo { jti: string; device: string | null; ip: string | null; createdAt: string; }
-interface Client { id: number; phone: string; name: string | null; email: string | null; role: string; expiresAt: string | null; createdAt: string; channelCount: number; activeSessions: SessionInfo[]; }
+interface Client { id: number; phone: string; name: string | null; email: string | null; role: string; expiresAt: string | null; vodEnabled: boolean; createdAt: string; channelCount: number; activeSessions: SessionInfo[]; }
 
 export default function ClientsManager() {
   const [items, setItems] = useState<Client[]>([]);
@@ -55,6 +55,16 @@ export default function ClientsManager() {
     const res = await fetch(`/api/clients/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ months: num }) });
     if (res.ok) { alert("Abonnement prolongé avec succès !"); await load(); }
     else { alert((await res.json().catch(() => ({}))).error ?? "Erreur"); }
+  }
+  async function toggleVod(id: number, currentVod: boolean) {
+    const nextVod = !currentVod;
+    const res = await fetch(`/api/clients/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ vodEnabled: nextVod }),
+    });
+    if (res.ok) await load();
+    else alert("Erreur lors de la mise à jour de l'option VOD");
   }
   async function blockAcc(id: number) {
     if (!confirm("Bloquer instantanément ce compte et déconnecter tous ses appareils ?")) return;
@@ -121,6 +131,12 @@ export default function ClientsManager() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => toggleVod(c.id, c.vodEnabled)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${c.vodEnabled ? "border-emerald-600 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50" : "border-zinc-700 bg-zinc-950 text-zinc-500 hover:bg-zinc-800"}`}
+                  >
+                    Films/Séries: {c.vodEnabled ? "Activés" : "Désactivés"}
+                  </button>
                   <Link
                     href={`/clients/${c.id}`}
                     className={`rounded-lg border px-3 py-1.5 text-xs hover:bg-zinc-800 ${c.channelCount === 0 ? "border-amber-700 text-amber-400" : "border-zinc-700 text-zinc-300"}`}

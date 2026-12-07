@@ -1,6 +1,7 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
+import { isVodEnabledForClient } from "@/lib/db";
 import { episodeWatchId, getSeriesPage } from "@/lib/catalog";
 import { imgSrc } from "@/lib/stream";
 import Header from "@/components/Header";
@@ -12,6 +13,10 @@ export const maxDuration = 60;
 
 export default async function SeriesDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
+  if (user && user.role === "client" && !(await isVodEnabledForClient(user.id))) {
+    redirect("/?error=" + encodeURIComponent("Cette option n'est pas disponible sur votre compte."));
+  }
+
   const { id } = await params;
   const s = await getSeriesPage(decodeURIComponent(id));
   if (!s) notFound();

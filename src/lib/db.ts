@@ -139,7 +139,8 @@ function ddl(pgMode: boolean): string[] {
   return [
     `CREATE TABLE IF NOT EXISTS users (
       id ${id}, phone TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'client', created_at ${ts})`,
+      role TEXT NOT NULL DEFAULT 'client', expires_at TEXT, name TEXT, email TEXT,
+      vod_enabled INTEGER NOT NULL DEFAULT 1, created_at ${ts})`,
     `CREATE TABLE IF NOT EXISTS sessions (
       jti TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       device TEXT, ip TEXT, created_at ${ts}, revoked INTEGER NOT NULL DEFAULT 0)`,
@@ -198,11 +199,13 @@ export function ensureDb(): Promise<void> {
         await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS expires_at TEXT`).catch(() => {});
         await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS name TEXT`).catch(() => {});
         await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT`).catch(() => {});
+        await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS vod_enabled INTEGER NOT NULL DEFAULT 1`).catch(() => {});
       } else {
         await libsql().executeMultiple(stmts.join(";\n"));
         await libsql().execute(`ALTER TABLE users ADD COLUMN expires_at TEXT`).catch(() => {});
         await libsql().execute(`ALTER TABLE users ADD COLUMN name TEXT`).catch(() => {});
         await libsql().execute(`ALTER TABLE users ADD COLUMN email TEXT`).catch(() => {});
+        await libsql().execute(`ALTER TABLE users ADD COLUMN vod_enabled INTEGER NOT NULL DEFAULT 1`).catch(() => {});
       }
     })().catch((e) => {
       g.__snotInit = undefined; // on retentera à la prochaine requête
@@ -242,6 +245,7 @@ export interface ClientRow {
   email: string | null;
   role: string;
   expiresAt: string | null;
+  vodEnabled: boolean;
   createdAt: string;
   channelCount: number;
   activeSessions: { jti: string; device: string | null; ip: string | null; createdAt: string }[];
@@ -282,12 +286,25 @@ export async function blockClient(clientId: number): Promise<void> {
     { text: `UPDATE sessions SET revoked = 1 WHERE user_id = ?`, args: [clientId] },
   ]);
 }
+export async function updateClientVod(clientId: number, enabled: boolean): Promise<void> {
+  await ensureDb();
+  await q(`UPDATE users SET vod_enabled = ? WHERE id = ? AND role = 'client'`, [enabled ? 1 : 0, clientId]);
+}
+
+export async function isVodEnabledForClient(clientId: number): Promise<boolean> {
+  await ensureDb();
+  const r = await q(`SELECT vod_enabled, role FROM users WHERE id = ?`, [clientId]);
+  if (r.length === 0) return false;
+  if (r[0].role === "admin") return true;
+  return Number(r[0].vod_enabled ?? 1) !== 0;
+}
+
 export async function listClients(): Promise<ClientRow[]> {
   await ensureDb();
   const clients = await q(`
-    SELECT u.id, u.phone, u.name, u.email, u.role, u.expires_at, u.created_at, COUNT(cc.channel_url) AS channel_count
+    SELECT u.id, u.phone, u.name, u.email, u.role, u.expires_at, u.vod_enabled, u.created_at, COUNT(cc.channel_url) AS channel_count
     FROM users u LEFT JOIN client_channels cc ON cc.client_id = u.id
-    GROUP BY u.id, u.phone, u.name, u.email, u.role, u.expires_at, u.created_at ORDER BY u.id DESC`);
+    GROUP BY u.id, u.phone, u.name, u.email, u.role, u.expires_at, u.vod_enabled, u.created_at ORDER BY u.id DESC`);
 
   const out: ClientRow[] = [];
   for (const c of clients) {
@@ -302,6 +319,7 @@ export async function listClients(): Promise<ClientRow[]> {
       email: c.email || null,
       role: c.role || "client",
       expiresAt: c.expires_at ? iso(c.expires_at) : null,
+      vodEnabled: Number(c.vod_enabled ?? 1) !== 0,
       createdAt: iso(c.created_at),
       channelCount: Number(c.channel_count),
       activeSessions: sessions.map((s) => ({

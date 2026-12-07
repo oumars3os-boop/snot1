@@ -12,7 +12,21 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
   const [favIds, setFavIds] = useState<string[]>([]);
   const [lastWatchedId, setLastWatchedId] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Vérification régulière de la session (déconnexion automatique si connecté sur un autre appareil)
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.revoked && data.error) {
+          setAuthError(data.error);
+          setTimeout(() => router.push("/login?notice=" + encodeURIComponent(data.error)), 2000);
+        }
+      })
+      .catch(() => {});
+  }, [router]);
 
   function loadFavs() {
     try {
@@ -41,17 +55,12 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
   const favoriteChannels = items.filter((c) => favIds.includes(c.id));
   const autoPlayChannel = favoriteChannels.find((c) => c.id === lastWatchedId) || favoriteChannels[0] || (items.find((c) => c.id === lastWatchedId) || items[0]);
 
-  // Compte à rebours de 0 à 3 secondes déclenché UNIQUEMENT sur l'option "Favoris"
+  // Compte à rebours 0 -> 3 secondes réinitialisé et déclenché à CHAQUE SÉLECTION de Favoris
   useEffect(() => {
-    try {
-      const returned = sessionStorage.getItem("snot_returned_menu");
-      if (returned || tab !== "favorites" || !autoPlayChannel) {
-        if (timerRef.current) clearInterval(timerRef.current);
-        setCountdown(null);
-        return;
-      }
-    } catch {
-      // Ignorer
+    if (tab !== "favorites" || !autoPlayChannel) {
+      if (timerRef.current) clearInterval(timerRef.current);
+      setCountdown(null);
+      return;
     }
 
     setCountdown(0);
@@ -78,16 +87,24 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
 
   function selectTab(t: "favorites" | "all") {
     cancelTimer();
-    setTab(t);
     try {
+      sessionStorage.removeItem("snot_returned_menu");
       localStorage.setItem("snot_tab_chosen", "true");
     } catch {
       // Ignorer
     }
+    setTab(t);
   }
 
   return (
     <div className="space-y-6">
+      {/* Alerte si le compte a été connecté sur un autre appareil */}
+      {authError && (
+        <div className="rounded-2xl border border-red-900 bg-red-950/80 p-4 text-center text-sm font-bold text-red-200 shadow-2xl animate-bounce">
+          ⚠️ {authError}
+        </div>
+      )}
+
       {/* Barre de sélection Favoris / Toutes les chaînes */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">
         <div className="flex gap-2">

@@ -4,7 +4,13 @@ import { signTarget, verifyTarget } from "@/lib/stream";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-const UA = "IPTVSmartersPro/1.0.0 (Windows NT 10.0; Win64; x64)";
+// User-Agents autorisés par la majorité des fournisseurs IPTV
+const USER_AGENTS = [
+  "IPTVSmartersPro/1.0.0 (Windows NT 10.0; Win64; x64)",
+  "VLC/3.0.18 LibVLC/3.0.18",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+  "AppleCoreMedia/1.0.0.20G81 (Apple TV; U; CPU OS 16_6 like Mac OS X; en_us)",
+];
 
 function isManifest(target: string, contentType: string | null): boolean {
   if ((contentType ?? "").toLowerCase().includes("mpegurl")) return true;
@@ -34,6 +40,47 @@ function rewriteManifest(text: string, base: string): string {
     .join("\n");
 }
 
+async function fetchUpstreamWithRetry(target: string, range: string | null, signal: AbortSignal): Promise<Response> {
+  let targetUrl: URL;
+  try {
+    targetUrl = new URL(target);
+  } catch {
+    targetUrl = new URL("http://localhost");
+  }
+
+  let lastRes: Response | null = null;
+
+  for (let i = 0; i < USER_AGENTS.length; i++) {
+    const headers: Record<string, string> = {
+      "User-Agent": USER_AGENTS[i],
+      "Referer": `${targetUrl.origin}/`,
+      "Origin": targetUrl.origin,
+      "Accept": "*/*",
+      "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
+    };
+    if (range) headers["Range"] = range;
+
+    try {
+      const res = await fetch(target, {
+        headers,
+        redirect: "follow",
+        cache: "no-store",
+        signal,
+      });
+      if (res.ok || res.status === 206) return res;
+      lastRes = res;
+      // Si refus (403, 401, 502, 503), essayer le User-Agent suivant dans la liste
+      if (![401, 403, 500, 502, 503].includes(res.status)) {
+        return res;
+      }
+    } catch (e) {
+      if (i === USER_AGENTS.length - 1) throw e;
+    }
+  }
+
+  return lastRes ?? new Response("Flux refusé par le fournisseur", { status: 502 });
+}
+
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const target = verifyTarget(sp.get("u"), sp.get("e"), sp.get("s"));
@@ -42,17 +89,16 @@ export async function GET(req: NextRequest) {
   const range = req.headers.get("range");
   let upstream: Response;
   try {
-    upstream = await fetch(target, {
-      headers: { "User-Agent": UA, ...(range ? { Range: range } : {}) },
-      redirect: "follow",
-      cache: "no-store",
-      signal: req.signal,
-    });
+    upstream = await fetchUpstreamWithRetry(target, range, req.signal);
   } catch {
-    return NextResponse.json({ error: "Flux injoignable" }, { status: 502 });
+    return NextResponse.json({ error: "Flux injoignable (impossible de contacter le serveur fournisseur)" }, { status: 502 });
   }
+
   if (!upstream.ok && upstream.status !== 206) {
-    return NextResponse.json({ error: `Le fournisseur a répondu ${upstream.status}` }, { status: 502 });
+    return NextResponse.json(
+      { error: `Le fournisseur de playlist a refusé la connexion (Code HTTP ${upstream.status}). Tentative d'auto-récupération...` },
+      { status: upstream.status }
+    );
   }
 
   const ctype = upstream.headers.get("content-type");

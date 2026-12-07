@@ -41,11 +41,12 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
   const favoriteChannels = items.filter((c) => favIds.includes(c.id));
   const autoPlayChannel = favoriteChannels.find((c) => c.id === lastWatchedId) || favoriteChannels[0] || (items.find((c) => c.id === lastWatchedId) || items[0]);
 
-  // Compte à rebours de 3 secondes sur la page Favoris pour le lancement automatique
+  // Compte à rebours de 0 à 3 secondes déclenché UNIQUEMENT sur l'option "Favoris"
   useEffect(() => {
     try {
       const returned = sessionStorage.getItem("snot_returned_menu");
       if (returned || tab !== "favorites" || !autoPlayChannel) {
+        if (timerRef.current) clearInterval(timerRef.current);
         setCountdown(null);
         return;
       }
@@ -53,16 +54,15 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
       // Ignorer
     }
 
-    setCountdown(3);
-    let count = 3;
+    setCountdown(0);
+    let count = 0;
     timerRef.current = setInterval(() => {
-      count -= 1;
-      if (count <= 0) {
+      count += 1;
+      setCountdown(count);
+      if (count >= 3) {
         if (timerRef.current) clearInterval(timerRef.current);
         setCountdown(null);
         router.push(`/watch/${encodeURIComponent(autoPlayChannel.id)}`);
-      } else {
-        setCountdown(count);
       }
     }, 1000);
 
@@ -94,7 +94,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
           <button
             onClick={() => selectTab("favorites")}
             className={
-              "flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition " +
+              "flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition focus:outline-none focus:ring-4 focus:ring-brand-500 " +
               (tab === "favorites" ? "bg-brand-600 text-white shadow-lg" : "border border-zinc-800 bg-zinc-950 text-zinc-400 hover:bg-zinc-900")
             }
           >
@@ -103,7 +103,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
           <button
             onClick={() => selectTab("all")}
             className={
-              "flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition " +
+              "flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition focus:outline-none focus:ring-4 focus:ring-brand-500 " +
               (tab === "all" ? "bg-brand-600 text-white shadow-lg" : "border border-zinc-800 bg-zinc-950 text-zinc-400 hover:bg-zinc-900")
             }
           >
@@ -111,14 +111,14 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
           </button>
         </div>
 
-        {autoPlayChannel && (
+        {tab === "favorites" && autoPlayChannel && (
           <Link
             href={`/watch/${encodeURIComponent(autoPlayChannel.id)}`}
             onClick={cancelTimer}
             className="flex items-center justify-center gap-2 rounded-xl bg-amber-500/20 border border-amber-500/40 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/30 transition animate-pulse"
           >
-            {countdown !== null && countdown > 0 ? (
-              <span>⏳ Lancement automatique dans {countdown}s... ({autoPlayChannel.name})</span>
+            {countdown !== null ? (
+              <span>⏳ Lancement automatique dans {countdown}/3s... ({autoPlayChannel.name})</span>
             ) : (
               <span>▶️ Lancer en plein écran 4K ({autoPlayChannel.name})</span>
             )}
@@ -132,8 +132,8 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-white">Vos chaînes favorites ({favoriteChannels.length})</h2>
             <p className="text-xs text-zinc-400">
-              {countdown !== null && countdown > 0
-                ? `⏳ Lancement automatique dans ${countdown}s`
+              {countdown !== null
+                ? `⏳ Lancement automatique : ${countdown}/3 sec`
                 : "Cliquez sur ⭐ sur n'importe quelle chaîne pour l'ajouter ou la retirer."}
             </p>
           </div>
@@ -160,7 +160,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
         </section>
       )}
 
-      {/* Vue Toutes les chaînes */}
+      {/* Vue Toutes les chaînes (Aucun décompte activé) */}
       {tab === "all" && (
         <section className="space-y-4">
           <div className="flex items-center justify-between">

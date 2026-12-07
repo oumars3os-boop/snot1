@@ -11,7 +11,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (isHls && (e.code === "Space" || e.key === " " || e.key === "MediaPlayPause" || e.key === "MediaPause")) {
-        e.preventDefault(); // Interdit la pause sur le direct
+        e.preventDefault();
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -83,22 +83,23 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         setError("Ce navigateur ne sait pas lire les flux en direct.");
         return;
       }
-      // Configuration ultra-rapide pour zapping instantané et zéro écran noir
+      // Configuration HLS haute performance spécialisée pour le sport et les événements live (matchs de football)
       hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
-        liveSyncDurationCount: 1,
-        liveMaxLatencyDurationCount: 4,
-        maxBufferLength: 10,
-        maxMaxBufferLength: 20,
-        maxBufferSize: 20 * 1000 * 1000,
-        backBufferLength: 5,
-        manifestLoadingTimeOut: 8000,
+        liveSyncDurationCount: 2,
+        liveMaxLatencyDurationCount: 6,
+        maxBufferLength: 20,
+        maxMaxBufferLength: 40,
+        maxBufferSize: 30 * 1000 * 1000,
+        backBufferLength: 10,
+        manifestLoadingTimeOut: 10000,
         manifestLoadingMaxRetry: 5,
         levelLoadingMaxRetry: 5,
-        fragLoadingTimeOut: 10000,
+        fragLoadingTimeOut: 12000,
         fragLoadingMaxRetry: 6,
         fragLoadingMaxRetryTimeout: 400,
+        abrEwmaDefaultEstimate: 5000000, // Estimation initiale de bande passante élevée pour prioriser la qualité
       });
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -114,7 +115,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
           mediaRetries++;
           hls.recoverMediaError();
         } else {
-          setError("Cette chaîne est indisponible pour le moment (flux coupé ou refusé par le fournisseur).");
+          setError("Ce match ou événement en direct est temporairement indisponible.");
           hls.destroy();
         }
       });
@@ -122,7 +123,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       hls.loadSource(url);
       hls.attachMedia(video);
 
-      // Watchdog anti-freeze ultra-réactif
+      // Watchdog anti-freeze ultra-rapide (2 secondes de stall max sur le live)
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {
@@ -138,6 +139,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
             stuckCount = 0;
             if (hls) {
               hls.recoverMediaError();
+              hls.startLoad();
             } else {
               video.load();
               video.play().catch(() => {});
@@ -147,7 +149,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
           stuckCount = 0;
           lastTime = video.currentTime;
         }
-      }, 800);
+      }, 1000);
     })();
 
     return () => {
@@ -167,7 +169,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     <div className="relative h-full w-full bg-black flex items-center justify-center">
       <video
         ref={videoRef}
-        controls={false} // Zéro contrôles natifs (pas de barre de volume, pas de curseur, pas de mute - style vraie TV)
+        controls={false}
         autoPlay
         playsInline
         poster={poster}
@@ -180,8 +182,8 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         onError={() =>
           setError(
             unsupported
-              ? `Ce fichier est au format .${ext}, que les navigateurs ne lisent pas toujours. Essayez Chrome/Edge ou un autre contenu.`
-              : "Impossible de lire cette vidéo (fichier introuvable ou refusé par le fournisseur)."
+              ? `Ce fichier est au format .${ext}, que les navigateurs ne lisent pas toujours.`
+              : "Impossible de lire ce flux en direct."
           )
         }
         className="h-full w-full object-contain bg-black"

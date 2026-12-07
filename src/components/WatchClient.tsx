@@ -69,7 +69,17 @@ export default function WatchClient({
     hideOverlayTimerRef.current = setTimeout(() => setShowOverlay(false), 6000);
   }
 
-  // Valider et sauter au numéro de chaîne demandé (supporte un nombre illimité de chaînes via l'API jump)
+  // Extraire un chiffre 0-9 de manière robuste (évite tout "Unidentified" ou code technique)
+  function extractDigit(e: KeyboardEvent): string | null {
+    if (/^[0-9]$/.test(e.key)) return e.key;
+    const codeMatch = e.code.match(/^(?:Digit|Numpad)([0-9])$/);
+    if (codeMatch && codeMatch[1]) return codeMatch[1];
+    const code = e.keyCode || e.which || 0;
+    if (code >= 48 && code <= 57) return String(code - 48);
+    if (code >= 96 && code <= 105) return String(code - 96);
+    return null;
+  }
+
   async function commitNumericInput(digits: string) {
     const num = Number(digits);
     if (!Number.isFinite(num) || num < 1) {
@@ -99,14 +109,16 @@ export default function WatchClient({
     function handleKeyDown(e: KeyboardEvent) {
       triggerControls();
 
-      // 1. Touches numériques 0-9
-      if (/^(Digit[0-9]|Numpad[0-9])$/.test(e.code) || /^[0-9]$/.test(e.key)) {
-        const digit = e.key;
+      // 1. Extraction sécurisée des chiffres 0-9 (bloque tout code technique ou Unidentified)
+      const digit = extractDigit(e);
+      if (digit !== null) {
         setNumBuffer((prev) => {
           const next = prev + digit;
-          setOsdMsg(`📺 Saisie chaîne : #${next}`);
-          if (timerRef.current) clearTimeout(timerRef.current);
-          timerRef.current = setTimeout(() => commitNumericInput(next), 1800);
+          if (/^[0-9]+$/.test(next)) {
+            setOsdMsg(`📺 Saisie chaîne : #${next}`);
+            if (timerRef.current) clearTimeout(timerRef.current);
+            timerRef.current = setTimeout(() => commitNumericInput(next), 1800);
+          }
           return next;
         });
         return;
@@ -121,9 +133,11 @@ export default function WatchClient({
             return "";
           }
           const next = prev.slice(0, -1);
-          setOsdMsg(`📺 Saisie chaîne : #${next}`);
-          if (timerRef.current) clearTimeout(timerRef.current);
-          timerRef.current = setTimeout(() => commitNumericInput(next), 1800);
+          if (/^[0-9]+$/.test(next)) {
+            setOsdMsg(`📺 Saisie chaîne : #${next}`);
+            if (timerRef.current) clearTimeout(timerRef.current);
+            timerRef.current = setTimeout(() => commitNumericInput(next), 1800);
+          }
           return next;
         });
         return;

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
-import { deleteUser, getUserById, updateClientExpiration, updateClientVod } from "@/lib/db";
+import { deleteUser, getUserById, updateClientExpiration, updateClientVod, setClientTest24h } from "@/lib/db";
 
 export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
@@ -18,6 +18,9 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   const u = await getUserById(Number(id));
   if (!u || u.role !== "client") return NextResponse.json({ error: "Client introuvable" }, { status: 404 });
 
+  if (body.action === "test24h") {
+    await setClientTest24h(u.id);
+  }
   if (body.months !== undefined) {
     const months = Number(body.months);
     if (months < 1 || months > 12) return NextResponse.json({ error: "Durée invalide (1 à 12 mois)" }, { status: 400 });

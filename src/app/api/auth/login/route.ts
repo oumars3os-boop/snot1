@@ -18,10 +18,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Identifiants incorrects." }, { status: 401 });
     }
 
-    // Vérification de l'expiration de l'abonnement client (max 12 mois)
+    // Vérification de l'expiration (abonnement classique ou test 24h)
     if (user.role === "client" && user.expires_at) {
       if (new Date(user.expires_at).getTime() < Date.now()) {
-        return NextResponse.json({ error: "Votre abonnement a expiré. Veuillez contacter l'administrateur pour le prolonger." }, { status: 403 });
+        const createdTime = new Date(user.created_at).getTime();
+        const expiresTime = new Date(user.expires_at).getTime();
+        const diffHours = (expiresTime - createdTime) / (3600 * 1000);
+        const isTest = diffHours > 0 && diffHours <= 30;
+        const msg = isTest ? "Votre abonnement de test a expiré." : "Votre abonnement a expiré. Veuillez contacter l'administrateur pour le prolonger.";
+        return NextResponse.json({ error: msg }, { status: 403 });
       }
     }
 

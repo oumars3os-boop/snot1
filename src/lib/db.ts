@@ -279,6 +279,12 @@ export async function updateClientExpiration(clientId: number, months: number): 
   const expiresAt = d.toISOString();
   await q(`UPDATE users SET expires_at = ? WHERE id = ?`, [expiresAt, clientId]);
 }
+export async function setClientTest24h(clientId: number): Promise<void> {
+  await ensureDb();
+  const d = new Date(Date.now() + 24 * 3600 * 1000);
+  const expiresAt = d.toISOString();
+  await q(`UPDATE users SET expires_at = ? WHERE id = ? AND role = 'client'`, [expiresAt, clientId]);
+}
 export async function blockClient(clientId: number): Promise<void> {
   await ensureDb();
   await tx([

@@ -13,6 +13,7 @@ export default function ClientsManager() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [months, setMonths] = useState(1);
+  const [isTest24h, setIsTest24h] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -28,12 +29,12 @@ export default function ClientsManager() {
     const res = await fetch("/api/clients", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone, name, email, password, months }),
+      body: JSON.stringify({ phone, name, email, password, months, test24h: isTest24h }),
     });
     const data = await res.json().catch(() => ({}));
     setBusy(false);
     if (!res.ok) { setError(data.error ?? "Erreur"); return; }
-    setPhone(""); setName(""); setEmail(""); setPassword("");
+    setPhone(""); setName(""); setEmail(""); setPassword(""); setIsTest24h(false);
     await load();
   }
   async function remove(id: number) {
@@ -54,6 +55,12 @@ export default function ClientsManager() {
     if (isNaN(num) || num < 1 || num > 12) { alert("Durée invalide (1 à 12 mois)"); return; }
     const res = await fetch(`/api/clients/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ months: num }) });
     if (res.ok) { alert("Abonnement prolongé avec succès !"); await load(); }
+    else { alert((await res.json().catch(() => ({}))).error ?? "Erreur"); }
+  }
+  async function setTest24h(id: number) {
+    if (!confirm("Activer un abonnement de test de 24h pour ce client ?")) return;
+    const res = await fetch(`/api/clients/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "test24h" }) });
+    if (res.ok) { alert("Abonnement de test 24h activé !"); await load(); }
     else { alert((await res.json().catch(() => ({}))).error ?? "Erreur"); }
   }
   async function toggleVod(id: number, currentVod: boolean) {
@@ -84,13 +91,22 @@ export default function ClientsManager() {
           <input className={input} placeholder="Téléphone (+225...)" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
           <input className={input} type="password" placeholder="Mot de passe (6 min)" value={password} onChange={(e) => setPassword(e.target.value)} />
         </div>
-        <div className="flex items-center gap-2">
-          <select className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none text-zinc-300" value={months} onChange={(e) => setMonths(Number(e.target.value))}>
+        <div className="flex flex-wrap items-center gap-3">
+          <select disabled={isTest24h} className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none text-zinc-300 disabled:opacity-40" value={months} onChange={(e) => setMonths(Number(e.target.value))}>
             <option value={1}>1 mois d'abonnement</option>
             <option value={3}>3 mois d'abonnement</option>
             <option value={6}>6 mois d'abonnement</option>
             <option value={12}>12 mois d'abonnement</option>
           </select>
+          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={isTest24h}
+              onChange={(e) => setIsTest24h(e.target.checked)}
+              className="rounded border-zinc-700 accent-brand-500 h-4 w-4"
+            />
+            Essai gratuit test 24h
+          </label>
           <button disabled={busy} className="rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50 ml-auto">
             {busy ? "…" : "Enregistrer le client"}
           </button>
@@ -135,7 +151,7 @@ export default function ClientsManager() {
                     onClick={() => toggleVod(c.id, c.vodEnabled)}
                     className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${c.vodEnabled ? "border-emerald-600 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50" : "border-zinc-700 bg-zinc-950 text-zinc-500 hover:bg-zinc-800"}`}
                   >
-                    Films/Séries: {c.vodEnabled ? "Activés" : "Désactivés"}
+                    VOD: {c.vodEnabled ? "On" : "Off"}
                   </button>
                   <Link
                     href={`/clients/${c.id}`}
@@ -144,6 +160,7 @@ export default function ClientsManager() {
                     Chaînes ({c.channelCount})
                   </Link>
                   <button onClick={() => extend(c.id)} className="rounded-lg border border-brand-700 px-3 py-1.5 text-xs text-brand-300 hover:bg-zinc-800">Abonnement</button>
+                  <button onClick={() => setTest24h(c.id)} className="rounded-lg border border-cyan-700 px-3 py-1.5 text-xs text-cyan-300 hover:bg-zinc-800">Test 24h</button>
                   <button onClick={() => blockAcc(c.id)} className="rounded-lg border border-amber-800 px-3 py-1.5 text-xs text-amber-400 hover:bg-amber-950">Bloquer</button>
                   <button onClick={() => reset(c.id)} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">Mot de passe</button>
                   <button onClick={() => remove(c.id)} className="rounded-lg border border-red-900 px-3 py-1.5 text-xs text-red-400 hover:bg-red-950">Supprimer</button>

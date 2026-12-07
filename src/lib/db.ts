@@ -189,8 +189,10 @@ export function ensureDb(): Promise<void> {
       if (pgMode) {
         await pg().query(stmts.join(";\n"));
         await migratePg().catch((e) => console.error("Migration PG ignorée :", e?.message));
+        await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS expires_at TEXT`).catch(() => {});
       } else {
         await libsql().executeMultiple(stmts.join(";\n"));
+        await libsql().execute(`ALTER TABLE users ADD COLUMN expires_at TEXT`).catch(() => {});
       }
     })().catch((e) => {
       g.__snotInit = undefined; // on retentera à la prochaine requête

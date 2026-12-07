@@ -16,15 +16,17 @@ export default function WatchClient({
   const router = useRouter();
   const [channels, setChannels] = useState<ChannelLite[]>([]);
   const [showOverlay, setShowOverlay] = useState(false);
+  const [showControls, setShowControls] = useState(false);
   const [numBuffer, setNumBuffer] = useState("");
   const [osdMsg, setOsdMsg] = useState<string | null>(null);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const hideOverlayTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const controlsTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const go = (id: string | null) => id && router.push(`/watch/${encodeURIComponent(id)}`);
 
-  // Charger les chaînes favorites ou la liste des chaînes pour le tiroir TV
+  // Charger les favoris pour le zapping TV
   useEffect(() => {
     fetch("/api/channels?page=1&limit=300")
       .then((res) => res.json())
@@ -56,6 +58,12 @@ export default function WatchClient({
     }
   }, []);
 
+  function triggerControls() {
+    setShowControls(true);
+    if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+    controlsTimerRef.current = setTimeout(() => setShowControls(false), 4000);
+  }
+
   function resetOverlayTimeout() {
     if (hideOverlayTimerRef.current) clearTimeout(hideOverlayTimerRef.current);
     hideOverlayTimerRef.current = setTimeout(() => setShowOverlay(false), 6000);
@@ -77,6 +85,8 @@ export default function WatchClient({
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      triggerControls();
+
       if (/^(Digit[0-9]|Numpad[0-9])$/.test(e.code) || /^[0-9]$/.test(e.key)) {
         const digit = e.key;
         setNumBuffer((prev) => {
@@ -123,6 +133,7 @@ export default function WatchClient({
       window.removeEventListener("keydown", handleKeyDown);
       if (timerRef.current) clearTimeout(timerRef.current);
       if (hideOverlayTimerRef.current) clearTimeout(hideOverlayTimerRef.current);
+      if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
     };
   }, [channels, showOverlay, prevId, nextId, backHref, router]);
 
@@ -134,21 +145,29 @@ export default function WatchClient({
     }
   }
 
-  const btn = "rounded-lg border border-zinc-800 px-4 py-2 text-sm font-medium disabled:opacity-40 hover:bg-zinc-900 focus:outline-none focus:ring-4 focus:ring-brand-500 focus:bg-brand-600 focus:text-white transition";
+  const btn = "rounded-xl border border-zinc-700 bg-zinc-900/80 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-40 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500 transition";
 
   return (
-    <div className="relative min-h-[80vh]">
-      <VideoPlayer url={url} hls={kind === "live"} ext={ext} />
+    <div
+      onMouseMove={triggerControls}
+      onClick={triggerControls}
+      className="fixed inset-0 z-50 flex h-screen w-screen overflow-hidden bg-black select-none"
+    >
+      {/* Vidéo en plein écran total 8K / Edge-to-Edge */}
+      <div className="absolute inset-0 h-full w-full">
+        <VideoPlayer url={url} hls={kind === "live"} ext={ext} />
+      </div>
 
+      {/* Message OSD Numérique (Saisie zapping) */}
       {osdMsg && (
-        <div className="absolute top-6 left-6 z-50 rounded-2xl border border-brand-500/50 bg-zinc-950/90 px-6 py-4 text-base font-bold text-white shadow-2xl backdrop-blur-md animate-bounce">
+        <div className="absolute top-8 left-8 z-50 rounded-2xl border border-brand-500/50 bg-zinc-950/90 px-6 py-4 text-lg font-bold text-white shadow-2xl backdrop-blur-md animate-bounce">
           {osdMsg}
         </div>
       )}
 
-      {/* Overlay / Tiroir des chaînes favorites en direct */}
+      {/* Tiroir / Overlay des chaînes favorites (Apparition sur D-Pad) */}
       {showOverlay && (
-        <div className="absolute inset-y-0 right-0 z-40 flex w-80 flex-col border-l border-zinc-800 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-md transition-all">
+        <div className="absolute inset-y-0 right-0 z-45 flex w-80 flex-col border-l border-zinc-800 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-md transition-all">
           <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
             <h2 className="text-sm font-bold text-white">⭐ Chaînes Favorites ({channels.length})</h2>
             <button
@@ -189,34 +208,39 @@ export default function WatchClient({
         </div>
       )}
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h1>
-        <div className="flex gap-2">
-          <Link
-            href={backHref}
-            onClick={handleBack}
-            className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-400"
-          >
-            ← Retour au menu
-          </Link>
-          {kind === "live" && (
-            <>
-              <button
-                onClick={() => setShowOverlay((v) => !v)}
-                className="rounded-lg border border-brand-600/50 bg-brand-950/40 px-3 py-2 text-sm font-semibold text-brand-300 hover:bg-brand-900/60 focus:outline-none focus:ring-4 focus:ring-brand-500"
+      {/* Contrôles et Titre masqués par défaut (Apparition uniquement sur action de la télécommande / mouvement souris) */}
+      {showControls && (
+        <div className="absolute inset-x-0 bottom-0 z-40 bg-gradient-to-t from-black/90 via-black/50 to-transparent p-6 transition-opacity duration-300">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
+            <h1 className="min-w-0 flex-1 truncate text-xl font-bold text-white drop-shadow-md">{title}</h1>
+            <div className="flex items-center gap-3">
+              <Link
+                href={backHref}
+                onClick={handleBack}
+                className="rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-400 transition"
               >
-                ⭐ Liste Favoris ({channels.length})
-              </button>
-              <button disabled={!prevId} onClick={() => go(prevId)} className={btn}>
-                Précédente
-              </button>
-              <button disabled={!nextId} onClick={() => go(nextId)} className={btn}>
-                Suivante
-              </button>
-            </>
-          )}
+                ← Retour au menu
+              </Link>
+              {kind === "live" && (
+                <>
+                  <button
+                    onClick={() => setShowOverlay((v) => !v)}
+                    className="rounded-xl border border-brand-600/50 bg-brand-950/60 px-4 py-2.5 text-sm font-semibold text-brand-300 shadow-lg hover:bg-brand-900/80 focus:outline-none focus:ring-4 focus:ring-brand-500 transition"
+                  >
+                    ⭐ Liste Favoris ({channels.length})
+                  </button>
+                  <button disabled={!prevId} onClick={() => go(prevId)} className={btn}>
+                    Précédente
+                  </button>
+                  <button disabled={!nextId} onClick={() => go(nextId)} className={btn}>
+                    Suivante
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

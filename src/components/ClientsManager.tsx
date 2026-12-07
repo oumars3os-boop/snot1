@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { formatPhone } from "@/lib/phone";
 
-interface Client { id: number; phone: string; expiresAt: string | null; createdAt: string; channelCount: number; }
+interface SessionInfo { jti: string; device: string | null; ip: string | null; createdAt: string; }
+interface Client { id: number; phone: string; role: string; expiresAt: string | null; createdAt: string; channelCount: number; activeSessions: SessionInfo[]; }
 
 export default function ClientsManager() {
   const [items, setItems] = useState<Client[]>([]);
@@ -30,7 +31,7 @@ export default function ClientsManager() {
     await load();
   }
   async function remove(id: number) {
-    if (!confirm("Supprimer ce client et sa sélection de chaînes ?")) return;
+    if (!confirm("Supprimer ce compte ?")) return;
     await fetch(`/api/clients/${id}`, { method: "DELETE" });
     await load();
   }
@@ -47,6 +48,12 @@ export default function ClientsManager() {
     if (isNaN(num) || num < 1 || num > 12) { alert("Durée invalide (1 à 12 mois)"); return; }
     const res = await fetch(`/api/clients/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ months: num }) });
     if (res.ok) { alert("Abonnement prolongé avec succès !"); await load(); }
+    else { alert((await res.json().catch(() => ({}))).error ?? "Erreur"); }
+  }
+  async function blockAcc(id: number) {
+    if (!confirm("Bloquer instantanément ce compte et déconnecter tous ses appareils ?")) return;
+    const res = await fetch(`/api/clients/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "block" }) });
+    if (res.ok) { alert("Compte bloqué avec succès !"); await load(); }
     else { alert((await res.json().catch(() => ({}))).error ?? "Erreur"); }
   }
 
@@ -67,33 +74,59 @@ export default function ClientsManager() {
         </button>
       </form>
       {error && <p className="text-sm text-red-400">{error}</p>}
-      <div className="space-y-2">
+      <div className="space-y-3">
         {items.map((c) => {
           const isExpired = c.expiresAt ? new Date(c.expiresAt).getTime() < Date.now() : false;
           return (
-            <div key={c.id} className={`flex items-center gap-3 rounded-xl border px-4 py-3 ${isExpired ? "border-red-900/50 bg-red-950/20" : "border-zinc-800 bg-zinc-900"}`}>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{formatPhone(c.phone)}</p>
-                <p className="text-xs text-zinc-500">
-                  Créé le {new Date(c.createdAt).toLocaleDateString("fr-FR")} ·{" "}
-                  {c.expiresAt ? (
-                    <span className={isExpired ? "text-red-400 font-semibold" : "text-emerald-400"}>
-                      {isExpired ? "Expiré le " : "Expire le "} {new Date(c.expiresAt).toLocaleDateString("fr-FR")}
+            <div key={c.id} className={`flex flex-col gap-2 rounded-xl border p-4 ${isExpired ? "border-red-900/50 bg-red-950/20" : "border-zinc-800 bg-zinc-900"}`}>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-bold">{formatPhone(c.phone)}</p>
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${c.role === "admin" ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}`}>
+                      {c.role}
                     </span>
-                  ) : (
-                    <span className="text-zinc-400">Illimité</span>
-                  )}
-                </p>
+                    {c.activeSessions.length > 0 && (
+                      <span className="rounded bg-brand-500/20 px-1.5 py-0.5 text-[10px] font-bold text-brand-300 animate-pulse">
+                        🟢 Connecté ({c.activeSessions.length} appareil{c.activeSessions.length > 1 ? "s" : ""})
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    Créé le {new Date(c.createdAt).toLocaleDateString("fr-FR")} ·{" "}
+                    {c.expiresAt ? (
+                      <span className={isExpired ? "text-red-400 font-semibold" : "text-emerald-400"}>
+                        {isExpired ? "Expiré le " : "Expire le "} {new Date(c.expiresAt).toLocaleDateString("fr-FR")}
+                      </span>
+                    ) : (
+                      <span className="text-zinc-400">Illimité</span>
+                    )}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href={`/clients/${c.id}`}
+                    className={`rounded-lg border px-3 py-1.5 text-xs hover:bg-zinc-800 ${c.channelCount === 0 ? "border-amber-700 text-amber-400" : "border-zinc-700 text-zinc-300"}`}
+                  >
+                    Chaînes ({c.channelCount})
+                  </Link>
+                  <button onClick={() => extend(c.id)} className="rounded-lg border border-brand-700 px-3 py-1.5 text-xs text-brand-300 hover:bg-zinc-800">Abonnement</button>
+                  <button onClick={() => blockAcc(c.id)} className="rounded-lg border border-amber-800 px-3 py-1.5 text-xs text-amber-400 hover:bg-amber-950">Bloquer</button>
+                  <button onClick={() => reset(c.id)} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">Mot de passe</button>
+                  <button onClick={() => remove(c.id)} className="rounded-lg border border-red-900 px-3 py-1.5 text-xs text-red-400 hover:bg-red-950">Supprimer</button>
+                </div>
               </div>
-              <Link
-                href={`/clients/${c.id}`}
-                className={`rounded-lg border px-3 py-1.5 text-xs hover:bg-zinc-800 ${c.channelCount === 0 ? "border-amber-700 text-amber-400" : "border-zinc-700 text-zinc-300"}`}
-              >
-                Chaînes ({c.channelCount})
-              </Link>
-              <button onClick={() => extend(c.id)} className="rounded-lg border border-brand-700 px-3 py-1.5 text-xs text-brand-300 hover:bg-zinc-800">Abonnement</button>
-              <button onClick={() => reset(c.id)} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">Mot de passe</button>
-              <button onClick={() => remove(c.id)} className="rounded-lg border border-red-900 px-3 py-1.5 text-xs text-red-400 hover:bg-red-950">Supprimer</button>
+              {c.activeSessions.length > 0 && (
+                <div className="mt-2 rounded-lg bg-zinc-950/60 p-2 text-xs text-zinc-400 space-y-1">
+                  <p className="font-semibold text-zinc-300">Appareils actifs :</p>
+                  {c.activeSessions.map((s) => (
+                    <div key={s.jti} className="flex justify-between gap-2 border-t border-zinc-900 pt-1">
+                      <span className="truncate">📱 {s.device || "Appareil inconnu"}</span>
+                      <span className="text-zinc-500">IP: {s.ip || "N/A"} · {new Date(s.createdAt).toLocaleString("fr-FR")}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           );
         })}

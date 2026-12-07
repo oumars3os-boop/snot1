@@ -217,6 +217,7 @@ export interface PlaylistRow { id: number; name: string; type: string; url: stri
 export interface ClientRow {
   id: number;
   phone: string;
+  role: string;
   expiresAt: string | null;
   createdAt: string;
   channelCount: number;
@@ -248,21 +249,21 @@ export async function updateClientExpiration(clientId: number, months: number): 
   const d = new Date();
   d.setMonth(d.getMonth() + months);
   const expiresAt = d.toISOString();
-  await q(`UPDATE users SET expires_at = ? WHERE id = ? AND role = 'client'`, [expiresAt, clientId]);
+  await q(`UPDATE users SET expires_at = ? WHERE id = ?`, [expiresAt, clientId]);
 }
 export async function blockClient(clientId: number): Promise<void> {
   await ensureDb();
   await tx([
-    { text: `UPDATE users SET expires_at = ? WHERE id = ? AND role = 'client'`, args: [new Date(0).toISOString(), clientId] },
+    { text: `UPDATE users SET expires_at = ? WHERE id = ?`, args: [new Date(0).toISOString(), clientId] },
     { text: `UPDATE sessions SET revoked = 1 WHERE user_id = ?`, args: [clientId] },
   ]);
 }
 export async function listClients(): Promise<ClientRow[]> {
   await ensureDb();
   const clients = await q(`
-    SELECT u.id, u.phone, u.expires_at, u.created_at, COUNT(cc.channel_url) AS channel_count
+    SELECT u.id, u.phone, u.role, u.expires_at, u.created_at, COUNT(cc.channel_url) AS channel_count
     FROM users u LEFT JOIN client_channels cc ON cc.client_id = u.id
-    WHERE u.role = 'client' GROUP BY u.id, u.phone, u.expires_at, u.created_at ORDER BY u.id DESC`);
+    GROUP BY u.id, u.phone, u.role, u.expires_at, u.created_at ORDER BY u.id DESC`);
 
   const out: ClientRow[] = [];
   for (const c of clients) {
@@ -273,6 +274,7 @@ export async function listClients(): Promise<ClientRow[]> {
     out.push({
       id: c.id,
       phone: c.phone,
+      role: c.role || "client",
       expiresAt: c.expires_at ? iso(c.expires_at) : null,
       createdAt: iso(c.created_at),
       channelCount: Number(c.channel_count),
@@ -295,7 +297,7 @@ export async function deleteUser(id: number): Promise<void> {
   await tx([
     { text: `DELETE FROM client_channels WHERE client_id = ?`, args: [id] },
     { text: `DELETE FROM sessions WHERE user_id = ?`, args: [id] },
-    { text: `DELETE FROM users WHERE id = ? AND role = 'client'`, args: [id] },
+    { text: `DELETE FROM users WHERE id = ?`, args: [id] },
   ]);
 }
 

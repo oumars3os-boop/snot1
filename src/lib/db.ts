@@ -158,6 +158,12 @@ function ddl(pgMode: boolean): string[] {
     `CREATE TABLE IF NOT EXISTS client_channels (
       client_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       channel_url TEXT NOT NULL, PRIMARY KEY (client_id, channel_url))`,
+    `CREATE TABLE IF NOT EXISTS client_favorites (
+      client_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      channel_url TEXT NOT NULL, PRIMARY KEY (client_id, channel_url))`,
+    `CREATE TABLE IF NOT EXISTS client_preferences (
+      client_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      last_watched_url TEXT, startup_channel_url TEXT, auto_play INTEGER NOT NULL DEFAULT 1)`,
     // Index : listes triées/paginées et recherche beaucoup plus rapides
     `CREATE INDEX IF NOT EXISTS idx_xtream_list ON xtream_items (playlist_id, kind, name)`,
     `CREATE INDEX IF NOT EXISTS idx_xtream_group ON xtream_items (playlist_id, kind, "group")`,

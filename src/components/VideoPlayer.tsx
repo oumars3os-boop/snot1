@@ -6,14 +6,13 @@ const BAD_BROWSER_EXT = ["mkv", "avi", "wmv", "flv", "ts"];
 export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { url: string; poster?: string; hls?: boolean; ext?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const [mutedNotice, setMutedNotice] = useState(false);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     setError(null);
-    setMutedNotice(false);
 
+    // Garantir le son actif à 100% et non muet dès le départ
     video.muted = false;
     video.volume = 1.0;
 
@@ -29,23 +28,31 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       const p = video.play();
       if (p !== undefined) {
         p.catch(() => {
-          video.muted = true;
-          setMutedNotice(true);
-          video.play().catch(() => {});
+          // Fallback anti-blocage autoplay : relance immédiate avec réactivation du son
+          video.muted = false;
+          video.volume = 1.0;
+          video.play().catch(() => {
+            // Dernier recours si le navigateur bloque strictement l'audio sans interaction
+            video.muted = true;
+            video.play().catch(() => {});
+            // Réactiver le son dès la première interaction utilisateur
+            const enableAudio = () => {
+              if (video) {
+                video.muted = false;
+                video.volume = 1.0;
+                video.play().catch(() => {});
+              }
+              window.removeEventListener("click", enableAudio);
+              window.removeEventListener("keydown", enableAudio);
+              window.removeEventListener("touchstart", enableAudio);
+            };
+            window.addEventListener("click", enableAudio);
+            window.addEventListener("keydown", enableAudio);
+            window.addEventListener("touchstart", enableAudio);
+          });
         });
       }
     };
-
-    const unlockAudio = () => {
-      if (video) {
-        video.muted = false;
-        video.volume = 1.0;
-        setMutedNotice(false);
-      }
-    };
-
-    window.addEventListener("click", unlockAudio, { once: true });
-    window.addEventListener("keydown", unlockAudio, { once: true });
 
     (async () => {
       if (!isHls || video.canPlayType("application/vnd.apple.mpegurl")) {
@@ -59,7 +66,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         setError("Ce navigateur ne sait pas lire les flux en direct.");
         return;
       }
-      // Configuration HLS optimisée pour Android TV / box bas-mémoire et anti-freeze
       hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
@@ -98,7 +104,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       hls.loadSource(url);
       hls.attachMedia(video);
 
-      // Watchdog anti-freeze pour box Android TV : détecte les blocages de flux et relance automatiquement
+      // Watchdog anti-freeze
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {
@@ -124,8 +130,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     return () => {
       cancelled = true;
       if (watchdogInterval) clearInterval(watchdogInterval);
-      window.removeEventListener("click", unlockAudio);
-      window.removeEventListener("keydown", unlockAudio);
       hls?.destroy();
       video.pause();
       video.removeAttribute("src");
@@ -152,20 +156,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         }
         className="aspect-video w-full rounded-xl bg-black shadow-2xl"
       />
-      {mutedNotice && (
-        <button
-          onClick={() => {
-            if (videoRef.current) {
-              videoRef.current.muted = false;
-              videoRef.current.volume = 1.0;
-              setMutedNotice(false);
-            }
-          }}
-          className="absolute top-4 right-4 z-30 flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white shadow-xl animate-pulse hover:bg-brand-500"
-        >
-          🔊 Cliquer ou appuyer sur OK pour activer le son
-        </button>
-      )}
       {error && <p className="mt-2 text-sm text-red-400">{error}</p>}
     </div>
   );

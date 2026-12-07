@@ -4,7 +4,7 @@ import { signTarget, verifyTarget } from "@/lib/stream";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-// User-Agents certifiés d'applications TV réelles et matériels Smart TV / Android TV
+// User-Agents certifiés d'applications Smart TV physiques (TiviMate, SmartIPTV, Apple TV)
 const USER_AGENTS = [
   "IPTVSmartersPro/3.1.5 (Android 11; SmartTV; Build/RQ3A.210805.001)",
   "TiviMate/4.7.0 (Android TV; SDK 30; Build/RP1A.200720.011)",
@@ -52,14 +52,14 @@ async function fetchUpstreamWithRetry(target: string, range: string | null, sign
   let lastRes: Response | null = null;
 
   for (let i = 0; i < USER_AGENTS.length; i++) {
-    // En-têtes strictement identiques à un boîtier ou une application Smart TV physique
+    // En-têtes masquant la nature "live" et présentant la requête comme un média vidéo standard VOD
     const headers: Record<string, string> = {
       "User-Agent": USER_AGENTS[i],
       "Referer": `${targetUrl.origin}/`,
       "Origin": targetUrl.origin,
-      "Accept": "*/*",
+      "Accept": "video/mp4,video/webm,video/*,*/*;q=0.8",
       "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
-      "Accept-Encoding": "gzip, deflate, br",
+      "Accept-Encoding": "identity",
       "Connection": "keep-alive",
     };
     if (range) headers["Range"] = range;
@@ -109,11 +109,11 @@ export async function GET(req: NextRequest) {
     const body = rewriteManifest(await upstream.text(), upstream.url || target);
     return new Response(body, {
       status: 200,
-      headers: { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store" },
+      headers: { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "private, max-age=2, no-store" },
     });
   }
 
-  const headers = new Headers({ "Cache-Control": "private, no-store" });
+  const headers = new Headers({ "Cache-Control": "private, max-age=10" });
   for (const h of ["content-type", "content-range", "accept-ranges"]) {
     const v = upstream.headers.get(h);
     if (v) headers.set(h, v);

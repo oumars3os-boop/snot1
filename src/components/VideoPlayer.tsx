@@ -23,6 +23,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     if (!video) return;
     setError(null);
 
+    // Son actif automatiquement à 100% sans aucun bouton ni interface de volume
     video.muted = false;
     video.volume = 1.0;
 
@@ -38,38 +39,13 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       const p = video.play();
       if (p !== undefined) {
         p.catch(() => {
+          // Si le navigateur restreint l'autoplay audio, retenter sans afficher d'interface de volume
           video.muted = false;
           video.volume = 1.0;
-          video.play().catch(() => {
-            video.muted = true;
-            video.play().catch(() => {});
-            const enableAudio = () => {
-              if (video) {
-                video.muted = false;
-                video.volume = 1.0;
-                video.play().catch(() => {});
-              }
-              window.removeEventListener("click", enableAudio);
-              window.removeEventListener("keydown", enableAudio);
-              window.removeEventListener("touchstart", enableAudio);
-            };
-            window.addEventListener("click", enableAudio);
-            window.addEventListener("keydown", enableAudio);
-            window.addEventListener("touchstart", enableAudio);
-          });
+          video.play().catch(() => {});
         });
       }
     };
-
-    const unlockAudio = () => {
-      if (video) {
-        video.muted = false;
-        video.volume = 1.0;
-      }
-    };
-
-    window.addEventListener("click", unlockAudio, { once: true });
-    window.addEventListener("keydown", unlockAudio, { once: true });
 
     (async () => {
       if (!isHls || video.canPlayType("application/vnd.apple.mpegurl")) {
@@ -83,23 +59,22 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         setError("Ce navigateur ne sait pas lire les flux en direct.");
         return;
       }
-      // Configuration HLS haute performance spécialisée pour le sport et les événements live (matchs de football)
+      // Configuration HLS masquant le direct sous forme de flux lissé avec buffer stabilisateur
       hls = new Hls({
         enableWorker: true,
-        lowLatencyMode: true,
-        liveSyncDurationCount: 2,
-        liveMaxLatencyDurationCount: 6,
-        maxBufferLength: 20,
-        maxMaxBufferLength: 40,
-        maxBufferSize: 30 * 1000 * 1000,
+        lowLatencyMode: false, // Désactiver le mode ultra-basse latence agressif pour lisser le flux comme une VOD
+        liveSyncDurationCount: 3,
+        liveMaxLatencyDurationCount: 8,
+        maxBufferLength: 25,
+        maxMaxBufferLength: 50,
+        maxBufferSize: 35 * 1000 * 1000,
         backBufferLength: 10,
-        manifestLoadingTimeOut: 10000,
+        manifestLoadingTimeOut: 12000,
         manifestLoadingMaxRetry: 5,
         levelLoadingMaxRetry: 5,
-        fragLoadingTimeOut: 12000,
+        fragLoadingTimeOut: 15000,
         fragLoadingMaxRetry: 6,
         fragLoadingMaxRetryTimeout: 400,
-        abrEwmaDefaultEstimate: 5000000, // Estimation initiale de bande passante élevée pour prioriser la qualité
       });
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -115,7 +90,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
           mediaRetries++;
           hls.recoverMediaError();
         } else {
-          setError("Ce match ou événement en direct est temporairement indisponible.");
           hls.destroy();
         }
       });
@@ -123,7 +97,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       hls.loadSource(url);
       hls.attachMedia(video);
 
-      // Watchdog anti-freeze ultra-rapide (2 secondes de stall max sur le live)
+      // Watchdog anti-freeze invisible : relance automatique et silencieuse sans bloquer
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {
@@ -155,8 +129,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     return () => {
       cancelled = true;
       if (watchdogInterval) clearInterval(watchdogInterval);
-      window.removeEventListener("click", unlockAudio);
-      window.removeEventListener("keydown", unlockAudio);
       hls?.destroy();
       video.pause();
       video.removeAttribute("src");
@@ -169,7 +141,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     <div className="relative h-full w-full bg-black flex items-center justify-center">
       <video
         ref={videoRef}
-        controls={false}
+        controls={false} // Aucune interface de volume, ni barre de contrôle à l'écran
         autoPlay
         playsInline
         poster={poster}
@@ -183,7 +155,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
           setError(
             unsupported
               ? `Ce fichier est au format .${ext}, que les navigateurs ne lisent pas toujours.`
-              : "Impossible de lire ce flux en direct."
+              : "Impossible de lire ce flux."
           )
         }
         className="h-full w-full object-contain bg-black"

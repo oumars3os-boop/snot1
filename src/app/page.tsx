@@ -3,10 +3,10 @@ import { getCurrentUser } from "@/lib/auth";
 import { catalogCounts, pageChannels } from "@/lib/catalog";
 import { readParams, type SP } from "@/lib/params";
 import Header from "@/components/Header";
-import ChannelCard from "@/components/ChannelCard";
 import CatalogFilters from "@/components/CatalogFilters";
 import Pagination from "@/components/Pagination";
 import ErrorBox from "@/components/ErrorBox";
+import ClientChannelsView from "@/components/ClientChannelsView";
 
 export const dynamic = "force-dynamic";
 
@@ -44,21 +44,19 @@ export default async function Home({ searchParams }: { searchParams: Promise<SP>
 
         {data && (
           <section>
-            <div className="mb-4">
-              <h2 className="text-2xl font-bold">Chaînes en direct</h2>
-              <p className="text-xs text-zinc-400">{data.total} chaîne(s){q || group ? " trouvée(s)" : " disponible(s)"}</p>
-            </div>
-            <CatalogFilters action="/" q={q} group={group} groups={data.groups} placeholder="Rechercher une chaîne…" />
-            {data.items.length === 0 ? (
-              <p className="rounded-xl border border-zinc-800 bg-zinc-900 p-6 text-sm text-zinc-400">
-                {q || group ? "Aucune chaîne ne correspond à cette recherche." : isAdmin ? "Aucune chaîne : ajoutez une playlist dans « Playlists »." : "Aucune chaîne n'est disponible pour le moment."}
-              </p>
+            {isAdmin ? (
+              <>
+                <div className="mb-4">
+                  <h2 className="text-2xl font-bold">Chaînes en direct (Administration)</h2>
+                  <p className="text-xs text-zinc-400">{data.total} chaîne(s){q || group ? " trouvée(s)" : " disponible(s)"}</p>
+                </div>
+                <CatalogFilters action="/" q={q} group={group} groups={data.groups} placeholder="Rechercher une chaîne…" />
+                <ClientChannelsView items={data.items} />
+                <Pagination basePath="/" q={q} group={group} page={data.page} pages={data.pages} />
+              </>
             ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                {data.items.map((c) => <ChannelCard key={c.id} channel={c} />)}
-              </div>
+              <ClientChannelsView items={data.items} />
             )}
-            <Pagination basePath="/" q={q} group={group} page={data.page} pages={data.pages} />
           </section>
         )}
       </main>

@@ -26,7 +26,7 @@ export default function WatchClient({
 
   const go = (id: string | null) => id && router.push(`/watch/${encodeURIComponent(id)}`);
 
-  // Charger les favoris pour le zapping TV
+  // Charger la liste des favoris pour l'overlay D-Pad
   useEffect(() => {
     fetch("/api/channels?page=1&limit=300")
       .then((res) => res.json())
@@ -69,15 +69,27 @@ export default function WatchClient({
     hideOverlayTimerRef.current = setTimeout(() => setShowOverlay(false), 6000);
   }
 
-  function commitNumericInput(digits: string) {
-    const idx = Number(digits) - 1;
-    if (idx >= 0 && idx < channels.length) {
-      const target = channels[idx];
-      setOsdMsg(`📺 Chaîne #${digits} : ${target.name}`);
-      setTimeout(() => setOsdMsg(null), 2500);
-      go(target.id);
-    } else {
-      setOsdMsg(`⚠️ Chaîne #${digits} non disponible`);
+  // Valider et sauter au numéro de chaîne demandé (supporte un nombre illimité de chaînes via l'API jump)
+  async function commitNumericInput(digits: string) {
+    const num = Number(digits);
+    if (!Number.isFinite(num) || num < 1) {
+      setNumBuffer("");
+      return;
+    }
+    setOsdMsg(`⏳ Recherche chaîne #${num}...`);
+    try {
+      const res = await fetch(`/api/channels/jump?num=${num}`);
+      const data = await res.json();
+      if (res.ok && data.id) {
+        setOsdMsg(`📺 Chaîne #${num} : ${data.name}`);
+        setTimeout(() => setOsdMsg(null), 2500);
+        go(data.id);
+      } else {
+        setOsdMsg(`⚠️ Chaîne #${num} introuvable`);
+        setTimeout(() => setOsdMsg(null), 2500);
+      }
+    } catch {
+      setOsdMsg(`⚠️ Erreur de liaison réseau`);
       setTimeout(() => setOsdMsg(null), 2500);
     }
     setNumBuffer("");
@@ -87,10 +99,28 @@ export default function WatchClient({
     function handleKeyDown(e: KeyboardEvent) {
       triggerControls();
 
+      // 1. Touches numériques 0-9
       if (/^(Digit[0-9]|Numpad[0-9])$/.test(e.code) || /^[0-9]$/.test(e.key)) {
         const digit = e.key;
         setNumBuffer((prev) => {
           const next = prev + digit;
+          setOsdMsg(`📺 Saisie chaîne : #${next}`);
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => commitNumericInput(next), 1800);
+          return next;
+        });
+        return;
+      }
+
+      // 2. Touche Retour / Suppr (Backspace / Delete) pour effacer le dernier chiffre saisi
+      if (e.key === "Backspace" || e.key === "Delete") {
+        setNumBuffer((prev) => {
+          if (prev.length <= 1) {
+            setOsdMsg(null);
+            if (timerRef.current) clearTimeout(timerRef.current);
+            return "";
+          }
+          const next = prev.slice(0, -1);
           setOsdMsg(`📺 Saisie chaîne : #${next}`);
           if (timerRef.current) clearTimeout(timerRef.current);
           timerRef.current = setTimeout(() => commitNumericInput(next), 1800);
@@ -108,7 +138,7 @@ export default function WatchClient({
         }
       }
 
-      if (["Escape", "Backspace", "GoBack"].includes(e.key)) {
+      if (["Escape", "GoBack"].includes(e.key)) {
         if (showOverlay) {
           e.preventDefault();
           setShowOverlay(false);
@@ -153,19 +183,16 @@ export default function WatchClient({
       onClick={triggerControls}
       className="fixed inset-0 z-50 flex h-screen w-screen overflow-hidden bg-black select-none"
     >
-      {/* Vidéo en plein écran total 8K / Edge-to-Edge */}
       <div className="absolute inset-0 h-full w-full">
         <VideoPlayer url={url} hls={kind === "live"} ext={ext} />
       </div>
 
-      {/* Message OSD Numérique (Saisie zapping) */}
       {osdMsg && (
         <div className="absolute top-8 left-8 z-50 rounded-2xl border border-brand-500/50 bg-zinc-950/90 px-6 py-4 text-lg font-bold text-white shadow-2xl backdrop-blur-md animate-bounce">
           {osdMsg}
         </div>
       )}
 
-      {/* Tiroir / Overlay des chaînes favorites (Apparition sur D-Pad) */}
       {showOverlay && (
         <div className="absolute inset-y-0 right-0 z-45 flex w-80 flex-col border-l border-zinc-800 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-md transition-all">
           <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
@@ -208,7 +235,6 @@ export default function WatchClient({
         </div>
       )}
 
-      {/* Contrôles et Titre masqués par défaut (Apparition uniquement sur action de la télécommande / mouvement souris) */}
       {showControls && (
         <div className="absolute inset-x-0 bottom-0 z-40 bg-gradient-to-t from-black/90 via-black/50 to-transparent p-6 transition-opacity duration-300">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">

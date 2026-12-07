@@ -1,11 +1,10 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 const BAD_BROWSER_EXT = ["mkv", "avi", "wmv", "flv", "ts"];
 
 export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { url: string; poster?: string; hls?: boolean; ext?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [error, setError] = useState<string | null>(null);
 
   // Empêcher la pause sur les chaînes en direct (comportement de vraie TV)
   useEffect(() => {
@@ -21,7 +20,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    setError(null);
 
     // Son actif automatiquement à 100% sans aucun bouton ni interface de volume
     video.muted = false;
@@ -32,6 +30,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     let netRetries = 0;
     let mediaRetries = 0;
     let watchdogInterval: NodeJS.Timeout | null = null;
+    let refreshInterval: NodeJS.Timeout | null = null;
 
     const forcePlayWithSound = () => {
       video.muted = false;
@@ -54,26 +53,24 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       }
       const Hls = (await import("hls.js")).default;
       if (cancelled) return;
-      if (!Hls.isSupported()) {
-        setError("Ce navigateur ne sait pas lire les flux en direct.");
-        return;
-      }
-      // Configuration Double Buffer (Tampon de 5 secondes d'avance en arrière-plan) et Auto-Réparation
+      if (!Hls.isSupported()) return;
+
+      // Double Buffer de 10 secondes (liveSyncDurationCount: 10)
       hls = new Hls({
-        enableWorker: true, // Téléchargement et parsing des segments hors du thread principal
+        enableWorker: true,
         lowLatencyMode: false,
-        liveSyncDurationCount: 5, // Double Buffer : 5 secondes d'avance en arrière-plan (Time-shift de sécurité)
-        liveMaxLatencyDurationCount: 12,
-        maxBufferLength: 30, // Tampon mémoire jusqu'à 30 secondes en arrière-plan
+        liveSyncDurationCount: 10, // Double Buffer : 10 secondes de décalage de sécurité en arrière-plan
+        liveMaxLatencyDurationCount: 20,
+        maxBufferLength: 30,
         maxMaxBufferLength: 60,
         maxBufferSize: 35 * 1000 * 1000,
         backBufferLength: 10,
-        highBufferWatchdogPeriod: 1, // Surveillance continue de l'état du buffer chaque seconde
-        manifestLoadingTimeOut: 12000,
-        manifestLoadingMaxRetry: 5,
-        levelLoadingMaxRetry: 5,
-        fragLoadingTimeOut: 15000,
-        fragLoadingMaxRetry: 6,
+        highBufferWatchdogPeriod: 1,
+        manifestLoadingTimeOut: 10000,
+        manifestLoadingMaxRetry: 10,
+        levelLoadingMaxRetry: 10,
+        fragLoadingTimeOut: 12000,
+        fragLoadingMaxRetry: 10,
         fragLoadingMaxRetryTimeout: 400,
       });
 
@@ -83,23 +80,34 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
 
       hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
         if (!data?.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 6) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 10) {
           netRetries++;
           setTimeout(() => !cancelled && hls?.startLoad(), 500 * netRetries);
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 5) {
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 8) {
           mediaRetries++;
           hls.recoverMediaError();
         } else {
-          // Auto-réparation silencieuse sans interrompre l'affichage
-          hls.recoverMediaError();
-          hls.startLoad();
+          // Auto-réparation silencieuse totale (zéro écriture d'erreur à l'écran)
+          try {
+            hls.recoverMediaError();
+            hls.startLoad();
+          } catch {}
         }
       });
 
       hls.loadSource(url);
       hls.attachMedia(video);
 
-      // Watchdog d'auto-réparation en arrière-plan : détecte les blocages et répare en silence
+      // Actualisation forcée en arrière-plan toutes les 5 secondes (Anti-blocage transparent)
+      refreshInterval = setInterval(() => {
+        if (hls && !cancelled) {
+          try {
+            hls.startLoad();
+          } catch {}
+        }
+      }, 5000);
+
+      // Watchdog anti-freeze invisible
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {
@@ -131,6 +139,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     return () => {
       cancelled = true;
       if (watchdogInterval) clearInterval(watchdogInterval);
+      if (refreshInterval) clearInterval(refreshInterval);
       hls?.destroy();
       video.pause();
       video.removeAttribute("src");
@@ -140,10 +149,10 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
 
   const unsupported = !isHls && ext && BAD_BROWSER_EXT.includes(ext.toLowerCase());
   return (
-    <div className="relative h-full w-full bg-black flex items-center justify-center">
+    <div className="relative h-full w-full bg-black flex items-center justify-center overflow-hidden select-none">
       <video
         ref={videoRef}
-        controls={false} // Aucune interface de volume, ni barre de contrôle à l'écran
+        controls={false} // Zéro écriture, zéro barre de volume, zéro overlay (style 100% TV réelle)
         autoPlay
         playsInline
         poster={poster}
@@ -153,16 +162,8 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
             e.currentTarget.play().catch(() => {});
           }
         }}
-        onError={() =>
-          setError(
-            unsupported
-              ? `Ce fichier est au format .${ext}, que les navigateurs ne lisent pas toujours.`
-              : "Impossible de lire ce flux."
-          )
-        }
         className="h-full w-full object-contain bg-black"
       />
-      {error && <p className="absolute bottom-4 left-4 z-30 text-sm text-red-400 bg-black/80 px-3 py-1 rounded">{error}</p>}
     </div>
   );
 }

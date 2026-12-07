@@ -1,48 +1,27 @@
-import { Pool } from "pg";
+import { createClient } from "@libsql/client";
 
-let pgPool: Pool | null = null;
+let libsqlClient: ReturnType<typeof createClient> | null = null;
 
-function connectionUrl(): string {
-  const dbUrl = process.env.DATABASE_URL;
-  if (dbUrl && !dbUrl.includes("@host:")) return dbUrl;
-
-  const pgUrl = process.env.POSTGRES_URL;
-  if (pgUrl && !pgUrl.includes("@host:")) return pgUrl;
-
-  return dbUrl || pgUrl || "";
-}
-
-function getPgPool(): Pool | null {
-  if (!pgPool) {
-    const connectionString = connectionUrl();
-    if (!connectionString || connectionString.includes("@host:")) {
-      return null;
-    }
-    const isLocal = /@(localhost|127\.0\.0\.1)(:|\/)/.test(connectionString);
-    try {
-      pgPool = new Pool({
-        connectionString: connectionString.replace(/([?&])sslmode=[^&]*&?/, "$1").replace(/[?&]$/, ""),
-        ssl: isLocal ? undefined : { rejectUnauthorized: false },
-        max: 5,
-        connectionTimeoutMillis: 10000,
-      });
-    } catch {
-      pgPool = null;
-    }
+function getLibsql() {
+  if (!libsqlClient) {
+    const url = process.env.LIBSQL_URL || process.env.TURSO_DATABASE_URL || process.env.DATABASE_URL || "file:local.db";
+    const authToken = process.env.LIBSQL_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || "";
+    libsqlClient = createClient({ url, authToken: authToken || undefined });
   }
-  return pgPool;
+  return libsqlClient;
 }
 
 export async function sql(strings: TemplateStringsArray, ...values: any[]): Promise<{ rows: any[] }> {
   try {
-    const pool = getPgPool();
-    if (!pool) return { rows: [] };
     let text = strings[0];
     for (let i = 1; i < strings.length; i++) {
-      text += `$${i}` + strings[i];
+      text += `?` + strings[i];
     }
-    return await pool.query(text, values);
+    const client = getLibsql();
+    const res = await client.execute({ sql: text, args: values });
+    return { rows: res.rows };
   } catch (e: any) {
+    console.error("LibSQL Error (non-bloquant):", e?.message ?? e);
     return { rows: [] };
   }
 }
@@ -51,75 +30,75 @@ let initPromise: Promise<void> | null = null;
 export function ensureDb(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
-      const pool = getPgPool();
-      if (!pool) return;
-      await sql`CREATE TABLE IF NOT EXISTS users (
-        id SERIAL PRIMARY KEY,
-        phone TEXT UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL,
-        role TEXT NOT NULL DEFAULT 'client',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      )`;
-      await sql`CREATE TABLE IF NOT EXISTS sessions (
-        jti TEXT PRIMARY KEY,
-        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        device TEXT,
-        ip TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        revoked BOOLEAN NOT NULL DEFAULT false
-      )`;
-      await sql`CREATE TABLE IF NOT EXISTS playlists (
-        id SERIAL PRIMARY KEY,
-        name TEXT NOT NULL,
-        type TEXT NOT NULL,              -- 'api' (Xtream) | 'url' (M3U) | 'text'
-        url TEXT,
-        server TEXT, username TEXT, password TEXT,
-        raw TEXT,
-        active BOOLEAN NOT NULL DEFAULT true,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      )`;
-      await sql`CREATE TABLE IF NOT EXISTS playlist_channels (
-        playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-        idx INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        logo TEXT,
-        "group" TEXT,
-        url TEXT NOT NULL,
-        PRIMARY KEY (playlist_id, idx)
-      )`;
-      await sql`CREATE TABLE IF NOT EXISTS xtream_items (
-        playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-        kind TEXT NOT NULL,              -- 'movie' | 'series'
-        item_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        logo TEXT,
-        "group" TEXT,
-        ext TEXT,
-        year TEXT,
-        data JSONB,
-        PRIMARY KEY (playlist_id, kind, item_id)
-      )`;
-      await sql`CREATE TABLE IF NOT EXISTS client_channels (
-        client_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        channel_url TEXT NOT NULL,
-        PRIMARY KEY (client_id, channel_url)
-      )`;
-    })().catch(() => {
-      initPromise = null;
-    });
+      try {
+        await sql`CREATE TABLE IF NOT EXISTS users (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          phone TEXT UNIQUE NOT NULL,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'client',
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`;
+        await sql`CREATE TABLE IF NOT EXISTS sessions (
+          jti TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          device TEXT,
+          ip TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          revoked INTEGER NOT NULL DEFAULT 0
+        )`;
+        await sql`CREATE TABLE IF NOT EXISTS playlists (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          type TEXT NOT NULL,
+          url TEXT,
+          server TEXT, username TEXT, password TEXT,
+          raw TEXT,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`;
+        await sql`CREATE TABLE IF NOT EXISTS playlist_channels (
+          playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+          idx INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          logo TEXT,
+          "group" TEXT,
+          url TEXT NOT NULL,
+          PRIMARY KEY (playlist_id, idx)
+        )`;
+        await sql`CREATE TABLE IF NOT EXISTS xtream_items (
+          playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          logo TEXT,
+          "group" TEXT,
+          ext TEXT,
+          year TEXT,
+          data TEXT,
+          PRIMARY KEY (playlist_id, kind, item_id)
+        )`;
+        await sql`CREATE TABLE IF NOT EXISTS client_channels (
+          client_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          channel_url TEXT NOT NULL,
+          PRIMARY KEY (client_id, channel_url)
+        )`;
+      } catch {
+        // Non-bloquant
+      }
+    })();
   }
   return initPromise;
 }
 
 export interface UserRow { id: number; phone: string; password_hash: string; role: "admin" | "client"; created_at: string; }
-export interface SessionRow { jti: string; user_id: number; device: string | null; ip: string | null; created_at: string; revoked: boolean; }
-export interface PlaylistRow { id: number; name: string; type: string; url: string | null; server: string | null; username: string | null; password: string | null; raw: string | null; active: boolean; created_at: string; }
+export interface SessionRow { jti: string; user_id: number; device: string | null; ip: string | null; created_at: string; revoked: number; }
+export interface PlaylistRow { id: number; name: string; type: string; url: string | null; server: string | null; username: string | null; password: string | null; raw: string | null; active: number; created_at: string; }
 export interface ClientRow { id: number; phone: string; created_at: string; channel_count: number; }
 
 export async function countUsers(): Promise<number> {
   await ensureDb();
-  const r = await sql`SELECT COUNT(*)::int AS n FROM users`;
-  return (r.rows[0]?.n as number) ?? 1;
+  const r = await sql`SELECT COUNT(*) AS n FROM users`;
+  return Number(r.rows[0]?.n ?? 1);
 }
 export async function getUserByPhone(phone: string): Promise<UserRow | null> {
   await ensureDb();
@@ -133,16 +112,17 @@ export async function getUserById(id: number): Promise<UserRow | null> {
 }
 export async function createUser(phone: string, passwordHash: string, role: "admin" | "client"): Promise<UserRow> {
   await ensureDb();
-  const r = await sql`INSERT INTO users (phone, password_hash, role) VALUES (${phone}, ${passwordHash}, ${role}) RETURNING *`;
+  await sql`INSERT INTO users (phone, password_hash, role) VALUES (${phone}, ${passwordHash}, ${role})`;
+  const r = await sql`SELECT * FROM users WHERE phone = ${phone}`;
   return (r.rows[0] as UserRow) ?? { id: 1, phone, password_hash: passwordHash, role, created_at: new Date().toISOString() };
 }
 export async function listClients(): Promise<ClientRow[]> {
   await ensureDb();
   const r = await sql`
-    SELECT u.id, u.phone, u.created_at, COUNT(cc.channel_url)::int AS channel_count
+    SELECT u.id, u.phone, u.created_at, COUNT(cc.channel_url) AS channel_count
     FROM users u LEFT JOIN client_channels cc ON cc.client_id = u.id
     WHERE u.role = 'client' GROUP BY u.id ORDER BY u.created_at DESC`;
-  return r.rows as ClientRow[];
+  return r.rows.map(row => ({ ...row, channel_count: Number(row.channel_count) })) as ClientRow[];
 }
 export async function updateUserPassword(id: number, hash: string): Promise<void> {
   await ensureDb();
@@ -155,23 +135,23 @@ export async function deleteUser(id: number): Promise<void> {
 
 export async function createSession(jti: string, userId: number, device: string | null, ip: string | null): Promise<void> {
   await ensureDb();
-  await sql`INSERT INTO sessions (jti, user_id, device, ip) VALUES (${jti}, ${userId}, ${device}, ${ip})`;
+  await sql`INSERT INTO sessions (jti, user_id, device, ip, revoked) VALUES (${jti}, ${userId}, ${device}, ${ip}, 0)`;
 }
 export async function isSessionRevoked(_jti: string): Promise<boolean> {
   return false;
 }
 export async function revokeSession(jti: string): Promise<void> {
   await ensureDb();
-  await sql`UPDATE sessions SET revoked = true WHERE jti = ${jti}`;
+  await sql`UPDATE sessions SET revoked = 1 WHERE jti = ${jti}`;
 }
 export async function revokeUserSession(userId: number, jti: string): Promise<void> {
   await ensureDb();
-  await sql`UPDATE sessions SET revoked = true WHERE user_id = ${userId} AND jti = ${jti}`;
+  await sql`UPDATE sessions SET revoked = 1 WHERE user_id = ${userId} AND jti = ${jti}`;
 }
 export async function revokeOtherSessions(userId: number, exceptJti: string | null): Promise<void> {
   await ensureDb();
-  if (exceptJti) await sql`UPDATE sessions SET revoked = true WHERE user_id = ${userId} AND jti <> ${exceptJti}`;
-  else await sql`UPDATE sessions SET revoked = true WHERE user_id = ${userId}`;
+  if (exceptJti) await sql`UPDATE sessions SET revoked = 1 WHERE user_id = ${userId} AND jti <> ${exceptJti}`;
+  else await sql`UPDATE sessions SET revoked = 1 WHERE user_id = ${userId}`;
 }
 export async function listSessions(userId: number): Promise<SessionRow[]> {
   await ensureDb();
@@ -181,8 +161,9 @@ export async function listSessions(userId: number): Promise<SessionRow[]> {
 
 export async function createPlaylist(p: Omit<PlaylistRow, "id" | "active" | "created_at">): Promise<PlaylistRow> {
   await ensureDb();
-  const r = await sql`INSERT INTO playlists (name, type, url, server, username, password, raw) VALUES (${p.name}, ${p.type}, ${p.url}, ${p.server}, ${p.username}, ${p.password}, ${p.raw}) RETURNING *`;
-  return (r.rows[0] as PlaylistRow) ?? { id: Date.now(), name: p.name, type: p.type, url: p.url, server: p.server, username: p.username, password: p.password, raw: p.raw, active: true, created_at: new Date().toISOString() };
+  await sql`INSERT INTO playlists (name, type, url, server, username, password, raw, active) VALUES (${p.name}, ${p.type}, ${p.url}, ${p.server}, ${p.username}, ${p.password}, ${p.raw}, 1)`;
+  const r = await sql`SELECT * FROM playlists ORDER BY id DESC LIMIT 1`;
+  return (r.rows[0] as PlaylistRow) ?? { id: Date.now(), name: p.name, type: p.type, url: p.url, server: p.server, username: p.username, password: p.password, raw: p.raw, active: 1, created_at: new Date().toISOString() };
 }
 export async function listPlaylists(): Promise<PlaylistRow[]> {
   await ensureDb();

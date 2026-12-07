@@ -40,8 +40,14 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
     const data = await res.json().catch(() => ({}));
     setBusy(false);
     if (!res.ok) { setError(data.error ?? `Erreur serveur (${res.status})`); return; }
+
     const next = search.get("next");
-    router.push(next && next.startsWith("/") && !next.startsWith("//") ? next : "/");
+    const target = next && next.startsWith("/") && !next.startsWith("//")
+      ? next
+      : data.role === "admin"
+      ? "/playlists"
+      : "/";
+    router.push(target);
     router.refresh();
   }
 

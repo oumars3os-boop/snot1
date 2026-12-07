@@ -17,10 +17,21 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     let netRetries = 0;
     let mediaRetries = 0;
 
+    const forcePlay = () => {
+      const p = video.play();
+      if (p !== undefined) {
+        p.catch(() => {
+          // Si la politique du navigateur bloque la lecture avec son, lancer en muet pour garantir la vidéo immédiatement
+          video.muted = true;
+          video.play().catch(() => {});
+        });
+      }
+    };
+
     (async () => {
       if (!isHls || video.canPlayType("application/vnd.apple.mpegurl")) {
         video.src = url; // lecture native (fichier direct, ou HLS sur Safari/iOS)
-        video.play().catch(() => {});
+        forcePlay();
         return;
       }
       const Hls = (await import("hls.js")).default; // hls.js chargé seulement côté client
@@ -43,12 +54,14 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         fragLoadingTimeOut: 20000,
         fragLoadingMaxRetry: 4,
       });
-      hls.on(Hls.Events.MANIFEST_PARSED, () => { video.play().catch(() => {}); });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        forcePlay();
+      });
       hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
         if (!data?.fatal) return;
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 4) {
           netRetries++;
-          setTimeout(() => !cancelled && hls?.startLoad(), 1000 * netRetries); // on réessaie, avec pause, au lieu de boucler
+          setTimeout(() => !cancelled && hls?.startLoad(), 1000 * netRetries);
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 3) {
           mediaRetries++;
           hls.recoverMediaError();
@@ -66,7 +79,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       hls?.destroy();
       video.pause();
       video.removeAttribute("src");
-      video.load(); // libère la connexion quand on change de chaîne / quitte la page
+      video.load();
     };
   }, [url, isHls]);
 

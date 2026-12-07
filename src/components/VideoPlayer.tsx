@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const BAD_BROWSER_EXT = ["mkv", "avi", "wmv", "flv", "ts"];
 
@@ -30,6 +30,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     let netRetries = 0;
     let mediaRetries = 0;
     let watchdogInterval: NodeJS.Timeout | null = null;
+    let blackScreenInterval: NodeJS.Timeout | null = null;
     let refreshInterval: NodeJS.Timeout | null = null;
 
     const forcePlayWithSound = () => {
@@ -55,11 +56,11 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       if (cancelled) return;
       if (!Hls.isSupported()) return;
 
-      // Double Buffer de 10 secondes (liveSyncDurationCount: 10)
+      // Configuration Double Buffer et adaptation HLS anti-écran noir pour box Android
       hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        liveSyncDurationCount: 10, // Double Buffer : 10 secondes de décalage de sécurité en arrière-plan
+        liveSyncDurationCount: 10, // Double Buffer : 10 secondes de décalage de sécurité
         liveMaxLatencyDurationCount: 20,
         maxBufferLength: 30,
         maxMaxBufferLength: 60,
@@ -87,7 +88,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
           mediaRetries++;
           hls.recoverMediaError();
         } else {
-          // Auto-réparation silencieuse totale (zéro écriture d'erreur à l'écran)
           try {
             hls.recoverMediaError();
             hls.startLoad();
@@ -134,12 +134,36 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
           lastTime = video.currentTime;
         }
       }, 1000);
+
+      // Détecteur et correcteur d'écran noir (Son OK mais image absente / non décodée en 4K/8K)
+      let blackCheckCount = 0;
+      blackScreenInterval = setInterval(() => {
+        if (!video || video.paused || video.ended) return;
+        // Si le son joue (currentTime > 1) mais que videoWidth est 0 (décodage matériel 4K/8K en échec / écran noir)
+        if (video.currentTime > 1 && video.videoWidth === 0) {
+          blackCheckCount++;
+          if (blackCheckCount >= 2) {
+            blackCheckCount = 0;
+            if (hls) {
+              if (hls.levels && hls.levels.length > 1) {
+                // Fallback automatique vers une résolution inférieure (HD/SD) pour débloquer le décodeur de la box
+                hls.currentLevel = Math.max(0, hls.currentLevel - 1);
+              } else {
+                hls.recoverMediaError();
+              }
+            }
+          }
+        } else {
+          blackCheckCount = 0;
+        }
+      }, 1500);
     })();
 
     return () => {
       cancelled = true;
       if (watchdogInterval) clearInterval(watchdogInterval);
       if (refreshInterval) clearInterval(refreshInterval);
+      if (blackScreenInterval) clearInterval(blackScreenInterval);
       hls?.destroy();
       video.pause();
       video.removeAttribute("src");

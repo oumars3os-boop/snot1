@@ -23,13 +23,30 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
         hls = new Hls({
           enableWorker: true, // Déchargement du parsing pour soulager le processeur (délégation Web Worker)
           lowLatencyMode: true,
-          maxBufferSize: 50 * 1024 * 1024, // Tampon mémoire fixé à 50 mégaoctets (50 Mo)
-          maxBufferLength: 30,
-          maxMaxBufferLength: 60,
-          backBufferLength: 30,
+          liveSyncDurationCount: 2, // Optimisation vitesse type YouTube pour le direct (latence min)
+          liveMaxLatencyDurationCount: 6,
+          maxLiveSyncPlaybackRate: 1.5,
+          maxBufferSize: 50 * 1024 * 1024, // Tampon mémoire fixé à exactement 50 mégaoctets (50 Mo)
+          maxBufferLength: 15,
+          maxMaxBufferLength: 30,
+          backBufferLength: 10,
+          fragLoadingTimeOut: 10000,
+          manifestLoadingTimeOut: 10000,
         });
         hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
-          if (data?.fatal) setError("Ce flux est indisponible pour le moment.");
+          if (data?.fatal) {
+            switch (data.type) {
+              case Hls.ErrorTypes.NETWORK_ERROR:
+                hls.startLoad();
+                break;
+              case Hls.ErrorTypes.MEDIA_ERROR:
+                hls.recoverMediaError();
+                break;
+              default:
+                setError("Ce flux est indisponible pour le moment.");
+                break;
+            }
+          }
         });
         hls.loadSource(url);
         hls.attachMedia(video);
@@ -52,7 +69,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
         playsInline
         poster={poster}
         onError={() => setError("Impossible de lire cette vidéo.")}
-        className="aspect-video w-full rounded-xl bg-black"
+        className="aspect-video w-full rounded-xl bg-black shadow-2xl"
       />
       {error && <p className="mt-2 text-sm text-red-400">{error}</p>}
     </div>

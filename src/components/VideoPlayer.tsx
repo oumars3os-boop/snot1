@@ -39,7 +39,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       const p = video.play();
       if (p !== undefined) {
         p.catch(() => {
-          // Si le navigateur restreint l'autoplay audio, retenter sans afficher d'interface de volume
           video.muted = false;
           video.volume = 1.0;
           video.play().catch(() => {});
@@ -59,16 +58,17 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         setError("Ce navigateur ne sait pas lire les flux en direct.");
         return;
       }
-      // Configuration HLS masquant le direct sous forme de flux lissé avec buffer stabilisateur
+      // Configuration HLS avec préchargement continu en arrière-plan (buffer d'avance de 3 secondes)
       hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false, // Désactiver le mode ultra-basse latence agressif pour lisser le flux comme une VOD
-        liveSyncDurationCount: 3,
+        enableWorker: true, // Téléchargement et parsing des segments hors du thread principal
+        lowLatencyMode: false,
+        liveSyncDurationCount: 3, // Maintenir strictement 3 segments d'avance (~3 secondes de buffer d'avance)
         liveMaxLatencyDurationCount: 8,
-        maxBufferLength: 25,
-        maxMaxBufferLength: 50,
-        maxBufferSize: 35 * 1000 * 1000,
+        maxBufferLength: 20, // Buffer de sécurité jusqu'à 20 secondes en arrière-plan
+        maxMaxBufferLength: 40,
+        maxBufferSize: 30 * 1000 * 1000,
         backBufferLength: 10,
+        highBufferWatchdogPeriod: 1, // Surveillance continue de l'état du buffer chaque seconde
         manifestLoadingTimeOut: 12000,
         manifestLoadingMaxRetry: 5,
         levelLoadingMaxRetry: 5,
@@ -97,7 +97,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       hls.loadSource(url);
       hls.attachMedia(video);
 
-      // Watchdog anti-freeze invisible : relance automatique et silencieuse sans bloquer
+      // Watchdog anti-freeze transparent alimenté par le buffer de 3 secondes
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {

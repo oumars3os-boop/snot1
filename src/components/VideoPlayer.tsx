@@ -128,7 +128,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       watchdogInterval = setInterval(() => {
         if (!video || video.paused || video.ended) {
           if (isHls && video && video.paused && !cancelled) {
-            // Empêcher toute pause sur le direct : relancer immédiatement
             video.play().catch(() => {});
           }
           return;
@@ -168,13 +167,12 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     <div className="relative h-full w-full bg-black flex items-center justify-center">
       <video
         ref={videoRef}
-        controls={!isHls} // Pas de contrôles (pas de barre de pause/seek) sur les chaînes en direct
+        controls={false} // Zéro contrôles natifs (pas de barre de volume, pas de curseur, pas de mute - style vraie TV)
         autoPlay
         playsInline
         poster={poster}
         preload="auto"
         onPlay={(e) => {
-          // Forcer la lecture en cas de tentative de pause sur le direct
           if (isHls && e.currentTarget.paused) {
             e.currentTarget.play().catch(() => {});
           }

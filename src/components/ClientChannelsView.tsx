@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { ChannelLite } from "@/lib/catalog";
 import ChannelCard from "./ChannelCard";
 
 export default function ClientChannelsView({ items }: { items: ChannelLite[] }) {
+  const router = useRouter();
   const [tab, setTab] = useState<"favorites" | "all">("favorites");
   const [favIds, setFavIds] = useState<string[]>([]);
   const [lastWatchedId, setLastWatchedId] = useState<string | null>(null);
@@ -34,6 +36,21 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
     return () => window.removeEventListener("snot_favs_updated", handleUpdate);
   }, []);
 
+  const favoriteChannels = items.filter((c) => favIds.includes(c.id));
+  const autoPlayChannel = favoriteChannels.find((c) => c.id === lastWatchedId) || favoriteChannels[0] || (items.find((c) => c.id === lastWatchedId) || items[0]);
+
+  // Lancement automatique au démarrage si l'utilisateur n'a pas appuyé sur "Retour au menu"
+  useEffect(() => {
+    try {
+      const returned = sessionStorage.getItem("snot_returned_menu");
+      if (!returned && autoPlayChannel) {
+        router.push(`/watch/${encodeURIComponent(autoPlayChannel.id)}`);
+      }
+    } catch {
+      // Ignorer
+    }
+  }, [autoPlayChannel, router]);
+
   function selectTab(t: "favorites" | "all") {
     setTab(t);
     try {
@@ -42,9 +59,6 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
       // Ignorer
     }
   }
-
-  const favoriteChannels = items.filter((c) => favIds.includes(c.id));
-  const autoPlayChannel = favoriteChannels.find((c) => c.id === lastWatchedId) || favoriteChannels[0] || items[0];
 
   return (
     <div className="space-y-6">
@@ -76,7 +90,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
             href={`/watch/${encodeURIComponent(autoPlayChannel.id)}`}
             className="flex items-center justify-center gap-2 rounded-xl bg-amber-500/20 border border-amber-500/40 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/30 transition animate-pulse"
           >
-            ▶️ Lancement automatique 4K ({autoPlayChannel.name})
+            ▶️ Lancer la dernière chaîne ({autoPlayChannel.name})
           </Link>
         )}
       </div>

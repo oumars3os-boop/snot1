@@ -10,21 +10,38 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
   const [favIds, setFavIds] = useState<string[]>([]);
   const [lastWatchedId, setLastWatchedId] = useState<string | null>(null);
 
-  useEffect(() => {
+  function loadFavs() {
     try {
       const favs: string[] = JSON.parse(localStorage.getItem("snot_favs") || "[]");
       const last = localStorage.getItem("snot_last_watched");
       setFavIds(favs);
       setLastWatchedId(last);
-
-      // Si l'utilisateur n'a pas encore de favoris, afficher toutes les chaînes par défaut
-      if (favs.length === 0) {
+      if (favs.length === 0 && !localStorage.getItem("snot_tab_chosen")) {
         setTab("all");
       }
     } catch {
       setTab("all");
     }
+  }
+
+  useEffect(() => {
+    loadFavs();
+    const handleUpdate = (e: any) => {
+      if (e?.detail) setFavIds(e.detail);
+      else loadFavs();
+    };
+    window.addEventListener("snot_favs_updated", handleUpdate);
+    return () => window.removeEventListener("snot_favs_updated", handleUpdate);
   }, []);
+
+  function selectTab(t: "favorites" | "all") {
+    setTab(t);
+    try {
+      localStorage.setItem("snot_tab_chosen", "true");
+    } catch {
+      // Ignorer
+    }
+  }
 
   const favoriteChannels = items.filter((c) => favIds.includes(c.id));
   const autoPlayChannel = favoriteChannels.find((c) => c.id === lastWatchedId) || favoriteChannels[0] || items[0];
@@ -35,7 +52,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">
         <div className="flex gap-2">
           <button
-            onClick={() => setTab("favorites")}
+            onClick={() => selectTab("favorites")}
             className={
               "flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition " +
               (tab === "favorites" ? "bg-brand-600 text-white shadow-lg" : "border border-zinc-800 bg-zinc-950 text-zinc-400 hover:bg-zinc-900")
@@ -44,7 +61,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
             ⭐ Mes favoris ({favoriteChannels.length})
           </button>
           <button
-            onClick={() => setTab("all")}
+            onClick={() => selectTab("all")}
             className={
               "flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition " +
               (tab === "all" ? "bg-brand-600 text-white shadow-lg" : "border border-zinc-800 bg-zinc-950 text-zinc-400 hover:bg-zinc-900")
@@ -68,18 +85,18 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
       {tab === "favorites" && (
         <section className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-white">Vos chaînes favorites</h2>
-            <p className="text-xs text-zinc-400">Cliquez sur ⭐ sur n'importe quelle chaîne pour l'ajouter à vos favoris.</p>
+            <h2 className="text-lg font-bold text-white">Vos chaînes favorites ({favoriteChannels.length})</h2>
+            <p className="text-xs text-zinc-400">Cliquez sur ⭐ sur n'importe quelle chaîne pour l'ajouter ou la retirer en temps réel.</p>
           </div>
 
           {favoriteChannels.length === 0 ? (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-8 text-center space-y-3">
-              <p className="text-sm text-zinc-400">Vous n'avez pas encore sélectionné de chaînes favorites.</p>
+              <p className="text-sm text-zinc-400">Vous n'avez pas encore de chaînes favorites.</p>
               <button
-                onClick={() => setTab("all")}
+                onClick={() => selectTab("all")}
                 className="rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-500"
               >
-                Parcourir toutes les chaînes
+                Parcourir toutes les chaînes et cliquer sur ⭐
               </button>
             </div>
           ) : (
@@ -97,7 +114,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
         <section className="space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-white">Toutes les chaînes en direct</h2>
-            <p className="text-xs text-zinc-400">Trie automatique par meilleure qualité UHD & chaînes françaises</p>
+            <p className="text-xs text-zinc-400">Cochez l'étoile ⭐ pour ajouter à vos favoris en temps réel</p>
           </div>
 
           {items.length === 0 ? (

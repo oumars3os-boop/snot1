@@ -9,13 +9,20 @@ import SmartImg from "./SmartImg";
 export default function ChannelCard({ channel }: { channel: ChannelLite }) {
   const [isFav, setIsFav] = useState(false);
 
-  useEffect(() => {
+  function syncFavState() {
     try {
       const favs: string[] = JSON.parse(localStorage.getItem("snot_favs") || "[]");
       setIsFav(favs.includes(channel.id));
     } catch {
       setIsFav(false);
     }
+  }
+
+  useEffect(() => {
+    syncFavState();
+    const handleUpdate = () => syncFavState();
+    window.addEventListener("snot_favs_updated", handleUpdate);
+    return () => window.removeEventListener("snot_favs_updated", handleUpdate);
   }, [channel.id]);
 
   function toggleFav(e: React.MouseEvent) {
@@ -32,6 +39,7 @@ export default function ChannelCard({ channel }: { channel: ChannelLite }) {
         setIsFav(true);
       }
       localStorage.setItem("snot_favs", JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent("snot_favs_updated", { detail: next }));
     } catch {
       // Ignorer
     }
@@ -45,7 +53,7 @@ export default function ChannelCard({ channel }: { channel: ChannelLite }) {
       <button
         onClick={toggleFav}
         title={isFav ? "Retirer des favoris" : "Ajouter aux favoris"}
-        className="absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-zinc-950/80 text-xs transition hover:scale-110 hover:bg-zinc-900"
+        className="absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-zinc-950/80 text-sm shadow-md transition hover:scale-110 hover:bg-zinc-900"
       >
         {isFav ? "⭐" : "☆"}
       </button>

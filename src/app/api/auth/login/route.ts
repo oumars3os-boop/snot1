@@ -6,7 +6,6 @@ import { normalizePhone } from "@/lib/phone";
 import { parseDevice } from "@/lib/device";
 import { getHostMode, readHostEnv, roleAllowedOnHost } from "@/lib/hosts";
 
-// Authentification par téléphone + mot de passe. Un admin ne se connecte que sur l'URL admin, un client que sur l'URL client.
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
@@ -18,6 +17,14 @@ export async function POST(req: NextRequest) {
     if (!user || !(await verifyPassword(password, user.password_hash))) {
       return NextResponse.json({ error: "Identifiants incorrects." }, { status: 401 });
     }
+
+    // Vérification de l'expiration de l'abonnement client (max 12 mois)
+    if (user.role === "client" && user.expires_at) {
+      if (new Date(user.expires_at).getTime() < Date.now()) {
+        return NextResponse.json({ error: "Votre abonnement a expiré. Veuillez contacter l'administrateur pour le prolonger." }, { status: 403 });
+      }
+    }
+
     const mode = getHostMode(req.headers.get("x-forwarded-host") ?? req.headers.get("host"), readHostEnv());
     if (!roleAllowedOnHost(mode, user.role)) {
       return NextResponse.json(

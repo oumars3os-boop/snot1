@@ -211,10 +211,10 @@ export function iso(v: any): string {
 const likeEsc = (s: string) => s.replace(/[\\%_]/g, (m) => "\\" + m);
 
 // ── Types ────────────────────────────────────────────────────────────────────
-export interface UserRow { id: number; phone: string; password_hash: string; role: "admin" | "client"; created_at: string; }
+export interface UserRow { id: number; phone: string; password_hash: string; role: "admin" | "client"; expires_at: string | null; created_at: string; }
 export interface SessionRow { jti: string; user_id: number; device: string | null; ip: string | null; created_at: string; revoked: number; }
 export interface PlaylistRow { id: number; name: string; type: string; url: string | null; server: string | null; username: string | null; password: string | null; raw: string | null; active: number; created_at: string; }
-export interface ClientRow { id: number; phone: string; created_at: string; channel_count: number; }
+export interface ClientRow { id: number; phone: string; expiresAt: string | null; createdAt: string; channelCount: number; }
 
 // ── Utilisateurs ─────────────────────────────────────────────────────────────
 export async function countUsers(): Promise<number> {
@@ -236,13 +236,26 @@ export async function createUser(phone: string, passwordHash: string, role: "adm
   if (!r[0]) throw new Error("Création du compte impossible (la base n'a rien renvoyé).");
   return r[0] as UserRow;
 }
+export async function updateClientExpiration(clientId: number, months: number): Promise<void> {
+  await ensureDb();
+  const d = new Date();
+  d.setMonth(d.getMonth() + months);
+  const expiresAt = d.toISOString();
+  await q(`UPDATE users SET expires_at = ? WHERE id = ? AND role = 'client'`, [expiresAt, clientId]);
+}
 export async function listClients(): Promise<ClientRow[]> {
   await ensureDb();
   const r = await q(`
-    SELECT u.id, u.phone, u.created_at, COUNT(cc.channel_url) AS channel_count
+    SELECT u.id, u.phone, u.expires_at, u.created_at, COUNT(cc.channel_url) AS channel_count
     FROM users u LEFT JOIN client_channels cc ON cc.client_id = u.id
-    WHERE u.role = 'client' GROUP BY u.id, u.phone, u.created_at ORDER BY u.id DESC`);
-  return r.map((row) => ({ ...row, created_at: iso(row.created_at), channel_count: Number(row.channel_count) })) as ClientRow[];
+    WHERE u.role = 'client' GROUP BY u.id, u.phone, u.expires_at, u.created_at ORDER BY u.id DESC`);
+  return r.map((row) => ({
+    id: row.id,
+    phone: row.phone,
+    expiresAt: row.expires_at ? iso(row.expires_at) : null,
+    createdAt: iso(row.created_at),
+    channelCount: Number(row.channel_count),
+  })) as ClientRow[];
 }
 export async function updateUserPassword(id: number, hash: string): Promise<void> {
   await ensureDb();

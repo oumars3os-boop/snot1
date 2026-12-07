@@ -58,15 +58,15 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         setError("Ce navigateur ne sait pas lire les flux en direct.");
         return;
       }
-      // Configuration HLS avec préchargement continu en arrière-plan (buffer d'avance de 3 secondes)
+      // Configuration Double Buffer (Tampon de 5 secondes d'avance en arrière-plan) et Auto-Réparation
       hls = new Hls({
         enableWorker: true, // Téléchargement et parsing des segments hors du thread principal
         lowLatencyMode: false,
-        liveSyncDurationCount: 3, // Maintenir strictement 3 segments d'avance (~3 secondes de buffer d'avance)
-        liveMaxLatencyDurationCount: 8,
-        maxBufferLength: 20, // Buffer de sécurité jusqu'à 20 secondes en arrière-plan
-        maxMaxBufferLength: 40,
-        maxBufferSize: 30 * 1000 * 1000,
+        liveSyncDurationCount: 5, // Double Buffer : 5 secondes d'avance en arrière-plan (Time-shift de sécurité)
+        liveMaxLatencyDurationCount: 12,
+        maxBufferLength: 30, // Tampon mémoire jusqu'à 30 secondes en arrière-plan
+        maxMaxBufferLength: 60,
+        maxBufferSize: 35 * 1000 * 1000,
         backBufferLength: 10,
         highBufferWatchdogPeriod: 1, // Surveillance continue de l'état du buffer chaque seconde
         manifestLoadingTimeOut: 12000,
@@ -90,14 +90,16 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
           mediaRetries++;
           hls.recoverMediaError();
         } else {
-          hls.destroy();
+          // Auto-réparation silencieuse sans interrompre l'affichage
+          hls.recoverMediaError();
+          hls.startLoad();
         }
       });
 
       hls.loadSource(url);
       hls.attachMedia(video);
 
-      // Watchdog anti-freeze transparent alimenté par le buffer de 3 secondes
+      // Watchdog d'auto-réparation en arrière-plan : détecte les blocages et répare en silence
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {

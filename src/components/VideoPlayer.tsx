@@ -20,7 +20,14 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
       const Hls = (await import("hls.js")).default; // import dynamique : hls.js uniquement côté client
       if (cancelled) return;
       if (Hls.isSupported()) {
-        hls = new Hls();
+        hls = new Hls({
+          enableWorker: true, // Déchargement du parsing pour soulager le processeur (délégation Web Worker)
+          lowLatencyMode: true,
+          maxBufferSize: 50 * 1024 * 1024, // Tampon mémoire fixé à 50 mégaoctets (50 Mo)
+          maxBufferLength: 30,
+          maxMaxBufferLength: 60,
+          backBufferLength: 30,
+        });
         hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
           if (data?.fatal) setError("Ce flux est indisponible pour le moment.");
         });

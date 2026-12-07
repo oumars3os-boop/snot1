@@ -4,19 +4,21 @@ export interface Channel {
   logo?: string;
   group?: string;
   url: string;       // URL du flux principal (meilleure qualité)
-  fallbackUrls?: string[]; // Versions alternatives (HD, SD) pour basculement automatique en cas d'échec
+  fallbackUrls?: string[]; // Versions alternatives (HD, SD) pour basculement automatique
 }
 
+// Harmonisation et normalisation avancée des noms de chaînes (ex: "RT1 (SD)", "RTI 1 HD", "RTI 1 4K" -> "RTI 1")
 export function normalizeChannelName(name: string): string {
   return (name || "")
-    .replace(/\b(UHD|4K|FHD|HD|SD|HEVC|FRENCH|FR|FHD\+|HD\+|720p|1080p|2160p|3D|HEVC|H264)\b/gi, "")
+    .replace(/\b(UHD|4K|FHD|HD|SD|HEVC|FRENCH|FR|FHD\+|HD\+|720p|1080p|2160p|3D|HEVC|H264|RAW|VIP|PREMIUM)\b/gi, "")
+    .replace(/\bRT(\d+)\b/gi, "RTI $1")
     .replace(/[\[\]()]/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .toUpperCase();
 }
 
-// Détection intelligente des doublons et sélection de la meilleure qualité (UHD > HD > SD)
+// Détection intelligente des doublons et sélection exclusive de la meilleure qualité (UHD/4K > FHD > HD > SD)
 export function deduplicateAndPrioritizeChannels(channels: Channel[]): Channel[] {
   const map = new Map<string, { channel: Channel; score: number; allUrls: string[] }>();
 

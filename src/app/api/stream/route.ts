@@ -4,13 +4,13 @@ import { signTarget, verifyTarget } from "@/lib/stream";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-// User-Agents certifiés d'applications Smart TV physiques (TiviMate, SmartIPTV, Apple TV)
+// User-Agents camouflés imitant l'application officielle CanalPlus Sport et boîtiers TV officiels
 const USER_AGENTS = [
+  "CanalPlusSport/5.12.0 (Android TV; SDK 30; Build/RP1A.200720.011)",
+  "CanalPlus/6.11.0 (Android 11; SmartTV; Build/RQ3A.210805.001)",
   "IPTVSmartersPro/3.1.5 (Android 11; SmartTV; Build/RQ3A.210805.001)",
   "TiviMate/4.7.0 (Android TV; SDK 30; Build/RP1A.200720.011)",
-  "SmartIPTV/2.1 (Android 10; SmartTV)",
   "VLC/3.0.18 LibVLC/3.0.18",
-  "AppleCoreMedia/1.0.0.20G81 (Apple TV; U; CPU OS 16_6 like Mac OS X; en_us)",
 ];
 
 function isManifest(target: string, contentType: string | null): boolean {
@@ -52,7 +52,7 @@ async function fetchUpstreamWithRetry(target: string, range: string | null, sign
   let lastRes: Response | null = null;
 
   for (let i = 0; i < USER_AGENTS.length; i++) {
-    // En-têtes masquant la nature "live" et présentant la requête comme un média vidéo standard VOD
+    // En-têtes camouflés imitant l'application officielle Canal+ Sport / TV
     const headers: Record<string, string> = {
       "User-Agent": USER_AGENTS[i],
       "Referer": `${targetUrl.origin}/`,
@@ -61,6 +61,7 @@ async function fetchUpstreamWithRetry(target: string, range: string | null, sign
       "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
       "Accept-Encoding": "identity",
       "Connection": "keep-alive",
+      "X-Requested-With": "com.canalplus.androidtv",
     };
     if (range) headers["Range"] = range;
 

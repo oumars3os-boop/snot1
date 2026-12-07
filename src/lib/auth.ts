@@ -1,12 +1,13 @@
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
-import { cookies, headers } from "next/headers";
+import { cache } from "react";
+import { cookies } from "next/headers";
 import { authSecret } from "./secret";
-import { getUserById, isSessionRevoked, type UserRow } from "./db";
+import { getActiveSessionUser } from "./db";
 
-export const COOKIE_NAME = "snot_token";
+import { COOKIE_NAME } from "./constants";
+export { COOKIE_NAME };
 
-const secret = authSecret;
 export async function hashPassword(p: string): Promise<string> {
   return bcrypt.hash(p, 10);
 }
@@ -18,39 +19,35 @@ export async function signSessionToken(user: { id: number; role: string }, jti: 
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("30d")
-    .sign(secret());
+    .sign(authSecret());
 }
 export interface AuthedUser { id: number; phone: string; role: "admin" | "client"; jti: string; }
 
-export async function getCurrentUser(): Promise<AuthedUser | null> {
+// Mis en cache pour la durée d'une requête : une seule vérification en base même si plusieurs composants l'appellent.
+export const getCurrentUser = cache(async (): Promise<AuthedUser | null> => {
   const store = await cookies();
   const token = store.get(COOKIE_NAME)?.value;
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, secret());
+    const { payload } = await jwtVerify(token, authSecret());
     const id = Number(payload.sub);
     const jti = String(payload.jti ?? "");
-    const user: UserRow | null = await getUserById(id).catch(() => null);
+    if (!id || !jti) return null;
+    const user = await getActiveSessionUser(jti, id); // session connue ET non révoquée (1 seule requête)
     if (!user) return null;
-    if (await isSessionRevoked(jti).catch(() => false)) return null;
     return { id: user.id, phone: user.phone, role: user.role, jti };
   } catch {
     return null;
   }
-}
+});
 
-// Accès administrateur libre sans mot de passe
-export async function getAdminUser(): Promise<AuthedUser> {
+export async function getAdminUser(): Promise<AuthedUser | null> {
   const u = await getCurrentUser();
-  if (u && u.role === "admin") return u;
-  return { id: 1, phone: "0555448945", role: "admin", jti: "open-admin-session" };
+  return u && u.role === "admin" ? u : null;
 }
 
-export async function setSessionCookie(token: string): Promise<void> {
+export async function setSessionCookie(token: string, secure: boolean): Promise<void> {
   const store = await cookies();
-  const h = await headers();
-  const proto = (h.get("x-forwarded-proto") ?? "").split(",")[0].trim();
-  const secure = proto ? proto === "https" : process.env.NODE_ENV === "production";
   store.set(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -62,4 +59,10 @@ export async function setSessionCookie(token: string): Promise<void> {
 export async function clearSessionCookie(): Promise<void> {
   const store = await cookies();
   store.delete(COOKIE_NAME);
+}
+
+/** https ? (Vercel envoie x-forwarded-proto ; en local http le cookie ne doit PAS être "secure"). */
+export function isHttps(req: { headers: Headers; nextUrl: { protocol: string } }): boolean {
+  const p = (req.headers.get("x-forwarded-proto") ?? req.nextUrl.protocol.replace(":", "")).split(",")[0].trim();
+  return p === "https";
 }

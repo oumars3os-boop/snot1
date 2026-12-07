@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 type Audience = "admin" | "client" | "any";
 
-function AuthFormContent({ mode, audience }: { mode: "login" | "register"; audience: Audience }) {
+function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register"; audience: Audience; notice?: string }) {
   const router = useRouter();
   const search = useSearchParams();
   const [phone, setPhone] = useState("");
@@ -70,6 +70,7 @@ function AuthFormContent({ mode, audience }: { mode: "login" | "register"; audie
         <p className="mb-6 text-sm text-zinc-400">
           {mode === "login" ? "Numéro de téléphone et mot de passe." : "Créez un compte administrateur (premier compte ou option développeur)."}
         </p>
+        {notice && <p className="mb-4 rounded-lg border border-red-900/60 bg-red-950/30 p-3 text-xs text-red-300">{notice}</p>}
         <form onSubmit={submit} className="space-y-3">
           <input
             value={phone} onChange={(e) => setPhone(e.target.value)}
@@ -118,10 +119,10 @@ function AuthFormContent({ mode, audience }: { mode: "login" | "register"; audie
   );
 }
 
-export default function AuthForm(props: { mode: "login" | "register"; audience?: Audience }) {
+export default function AuthForm(props: { mode: "login" | "register"; audience?: Audience; notice?: string }) {
   return (
     <Suspense fallback={null}>
-      <AuthFormContent mode={props.mode} audience={props.audience ?? "any"} />
+      <AuthFormContent mode={props.mode} audience={props.audience ?? "any"} notice={props.notice} />
     </Suspense>
   );
 }

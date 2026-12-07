@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { countUsers, createUser, getUserByPhone } from "@/lib/db";
-import { hashPassword, signSessionToken, setSessionCookie, getAdminUser } from "@/lib/auth";
+import { hashPassword, signSessionToken, setSessionCookie, getAdminUser, isHttps } from "@/lib/auth";
 import { openSession } from "@/lib/session";
 import { normalizePhone, isValidPhone } from "@/lib/phone";
 import { parseDevice } from "@/lib/device";
@@ -38,8 +38,8 @@ export async function POST(req: NextRequest) {
     if (await getUserByPhone(phone)) return NextResponse.json({ error: "Numéro déjà utilisé" }, { status: 409 });
 
     const user = await createUser(phone, await hashPassword(password), "admin");
-    const jti = await openSession(user.id, parseDevice(req.headers.get("user-agent")), req.headers.get("x-forwarded-for")?.split(",")[0] ?? null);
-    await setSessionCookie(await signSessionToken(user, jti));
+    const jti = await openSession(user.id, parseDevice(req.headers.get("user-agent")), req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? null);
+    await setSessionCookie(await signSessionToken(user, jti), isHttps(req));
     return NextResponse.json({ ok: true, role: "admin" });
   } catch (e: any) {
     return NextResponse.json({ error: e.message ?? "Erreur" }, { status: 500 });

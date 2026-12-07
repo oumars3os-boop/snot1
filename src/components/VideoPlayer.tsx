@@ -1,8 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 
+const BAD_BROWSER_EXT = ["mkv", "avi", "wmv", "flv", "ts"];
+
 // hls=true : chaîne en direct (HLS). Sinon : fichier vidéo direct (films, épisodes) lu par le navigateur.
-export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: string; poster?: string; hls?: boolean }) {
+export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { url: string; poster?: string; hls?: boolean; ext?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -12,63 +14,63 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
     setError(null);
     let hls: any = null;
     let cancelled = false;
+    let netRetries = 0;
+    let mediaRetries = 0;
+
     (async () => {
       if (!isHls || video.canPlayType("application/vnd.apple.mpegurl")) {
-        video.src = url; // lecture native (fichier direct, ou HLS sur Safari)
+        video.src = url; // lecture native (fichier direct, ou HLS sur Safari/iOS)
+        video.play().catch(() => {});
         return;
       }
-      const Hls = (await import("hls.js")).default; // import dynamique : hls.js uniquement côté client
+      const Hls = (await import("hls.js")).default; // hls.js chargé seulement côté client
       if (cancelled) return;
-      if (Hls.isSupported()) {
-        hls = new Hls({
-          enableWorker: true, // Déchargement du parsing pour soulager le processeur (délégation Web Worker)
-          lowLatencyMode: true,
-          liveSyncDurationCount: 2,
-          liveMaxLatencyDurationCount: 6,
-          maxLiveSyncPlaybackRate: 1.5,
-          maxBufferSize: 50 * 1024 * 1024, // Tampon mémoire fixé à 50 Mo
-          maxBufferLength: 15,
-          maxMaxBufferLength: 30,
-          backBufferLength: 10,
-          fragLoadingTimeOut: 10000,
-          manifestLoadingTimeOut: 10000,
-        });
-
-        hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
-          if (data?.fatal) {
-            switch (data.type) {
-              case Hls.ErrorTypes.NETWORK_ERROR:
-                // Gestion de l'expiration du jeton (403/410) : rafraîchissement automatique de la lecture
-                if (data.response?.code === 403 || data.response?.code === 410) {
-                  setTimeout(() => {
-                    if (!cancelled) window.location.reload();
-                  }, 1500);
-                } else {
-                  hls.startLoad();
-                }
-                break;
-              case Hls.ErrorTypes.MEDIA_ERROR:
-                hls.recoverMediaError();
-                break;
-              default:
-                setError("Ce flux est indisponible pour le moment.");
-                break;
-            }
-          }
-        });
-
-        hls.loadSource(url);
-        hls.attachMedia(video);
-      } else {
-        video.src = url; // dernier recours
+      if (!Hls.isSupported()) {
+        setError("Ce navigateur ne sait pas lire les flux en direct.");
+        return;
       }
+      hls = new Hls({
+        enableWorker: true,
+        liveSyncDurationCount: 3,
+        liveMaxLatencyDurationCount: 10,
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        maxBufferSize: 60 * 1000 * 1000,
+        backBufferLength: 20,
+        manifestLoadingTimeOut: 15000,
+        manifestLoadingMaxRetry: 3,
+        levelLoadingMaxRetry: 3,
+        fragLoadingTimeOut: 20000,
+        fragLoadingMaxRetry: 4,
+      });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => { video.play().catch(() => {}); });
+      hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
+        if (!data?.fatal) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 4) {
+          netRetries++;
+          setTimeout(() => !cancelled && hls?.startLoad(), 1000 * netRetries); // on réessaie, avec pause, au lieu de boucler
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 3) {
+          mediaRetries++;
+          hls.recoverMediaError();
+        } else {
+          setError("Cette chaîne est indisponible pour le moment (flux coupé ou refusé par le fournisseur).");
+          hls.destroy();
+        }
+      });
+      hls.loadSource(url);
+      hls.attachMedia(video);
     })();
+
     return () => {
       cancelled = true;
       hls?.destroy();
+      video.pause();
+      video.removeAttribute("src");
+      video.load(); // libère la connexion quand on change de chaîne / quitte la page
     };
   }, [url, isHls]);
 
+  const unsupported = !isHls && ext && BAD_BROWSER_EXT.includes(ext.toLowerCase());
   return (
     <div>
       <video
@@ -77,7 +79,14 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
         autoPlay
         playsInline
         poster={poster}
-        onError={() => setError("Impossible de lire cette vidéo.")}
+        preload="auto"
+        onError={() =>
+          setError(
+            unsupported
+              ? `Ce fichier est au format .${ext}, que les navigateurs ne lisent pas toujours. Essayez Chrome/Edge ou un autre contenu.`
+              : "Impossible de lire cette vidéo (fichier introuvable ou refusé par le fournisseur)."
+          )
+        }
         className="aspect-video w-full rounded-xl bg-black shadow-2xl"
       />
       {error && <p className="mt-2 text-sm text-red-400">{error}</p>}

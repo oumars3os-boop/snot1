@@ -4,7 +4,54 @@
     <option name="autoReloadType" value="NONE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="" />
+    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="">
+      <change afterPath="$PROJECT_DIR$/src/app/api/img/route.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/components/CatalogFilters.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/components/ErrorBox.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/components/LogoutButton.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/components/Pagination.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/components/SmartImg.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/lib/constants.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/lib/params.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.env.example" beforeDir="false" afterPath="$PROJECT_DIR$/.env.example" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/next.config.ts" beforeDir="false" afterPath="$PROJECT_DIR$/next.config.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/package.json" beforeDir="false" afterPath="$PROJECT_DIR$/package.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/schema.sql" beforeDir="false" afterPath="$PROJECT_DIR$/schema.sql" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/auth/login/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/auth/login/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/auth/register/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/auth/register/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/channels/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/channels/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/clients/[id]/reset/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/clients/[id]/reset/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/playlists/[id]/refresh/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/playlists/[id]/refresh/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/playlists/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/playlists/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/series/[id]/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/series/[id]/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/series/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/series/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/stream/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/stream/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/vod/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/vod/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/login/page.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/login/page.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/movies/page.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/movies/page.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/page.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/page.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/series/[id]/page.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/series/[id]/page.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/series/page.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/series/page.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/watch/[id]/page.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/watch/[id]/page.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/AuthForm.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/AuthForm.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ChannelCard.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ChannelCard.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ClientChannelsManager.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ClientChannelsManager.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/Header.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/Header.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/PlaylistsManager.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/PlaylistsManager.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/PosterCard.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/PosterCard.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/VideoPlayer.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/VideoPlayer.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/WatchClient.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/WatchClient.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/auth.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/auth.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/catalog.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/catalog.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/db.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/db.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/fetchPlaylist.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/fetchPlaylist.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/m3u.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/m3u.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/stream.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/stream.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/syncPlaylist.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/syncPlaylist.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/xtream.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/xtream.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/proxy.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/proxy.ts" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />

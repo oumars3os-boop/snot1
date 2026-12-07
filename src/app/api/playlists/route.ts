@@ -1,27 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
-import { createPlaylist, deletePlaylist, listPlaylists, listPlaylistChannels, listXtreamItems } from "@/lib/db";
+import { createPlaylist, deletePlaylist, listPlaylistsWithCounts } from "@/lib/db";
 import { syncPlaylist } from "@/lib/syncPlaylist";
 
-export const maxDuration = 60; // la synchronisation d'un gros catalogue peut dépasser 10 s
+export const maxDuration = 300; // la synchronisation d'un gros catalogue peut prendre plus d'une minute
 
 export async function GET() {
   if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
-  const playlists = await listPlaylists();
-  const out = [];
-  for (const p of playlists) {
-    const ch = await listPlaylistChannels(p.id);
-    const movies = await listXtreamItems(p.id, "movie");
-    const series = await listXtreamItems(p.id, "series");
-    out.push({ id: p.id, name: p.name, type: p.type, url: p.url, server: p.server, active: p.active, createdAt: p.created_at, channelCount: ch.length, movieCount: movies.length, seriesCount: series.length });
+  try {
+    return NextResponse.json({ playlists: await listPlaylistsWithCounts() }); // compteurs en 1 requête (avant : tout le catalogue chargé)
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message ?? "Erreur base de données" }, { status: 500 });
   }
-  return NextResponse.json({ playlists: out });
 }
 
 export async function POST(req: NextRequest) {
   if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
     const type = String(body.type ?? "");
     if (!["api", "url", "text"].includes(type)) return NextResponse.json({ error: "type invalide" }, { status: 400 });
     if (type === "api" && !(body.server && body.username && body.password)) return NextResponse.json({ error: "Serveur, identifiant et mot de passe requis" }, { status: 400 });
@@ -31,10 +27,10 @@ export async function POST(req: NextRequest) {
     const p = await createPlaylist({
       name,
       type,
-      url: body.url ?? null,
-      server: body.server ?? null,
-      username: body.username ?? null,
-      password: body.password ?? null,
+      url: type === "url" ? String(body.url).trim() : null,
+      server: type === "api" ? String(body.server).trim() : null,
+      username: type === "api" ? String(body.username).trim() : null,
+      password: type === "api" ? String(body.password).trim() : null,
       raw: type === "text" ? String(body.text ?? "") : null,
     });
     try {

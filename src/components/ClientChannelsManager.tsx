@@ -13,6 +13,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   const [group, setGroup] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const [shown, setShown] = useState(200);
 
   useEffect(() => {
     (async () => {
@@ -33,6 +34,8 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
     (!group || c.group === group) &&
     (!search || c.name.toLowerCase().includes(search.toLowerCase()))
   );
+
+  useEffect(() => { setShown(200); }, [search, group]);
 
   function toggle(url: string) {
     setSelected((prev) => {
@@ -78,7 +81,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
         </div>
       </div>
       <div className="max-h-[50vh] space-y-1 overflow-y-auto rounded-xl border border-zinc-800 p-2">
-        {visible.map((c) => (
+        {visible.slice(0, shown).map((c) => (
           <label key={c.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 hover:bg-zinc-900">
             <input type="checkbox" checked={selected.has(c.url)} onChange={() => toggle(c.url)} className="h-4 w-4 accent-brand-500" />
             <span className="min-w-0 flex-1 truncate text-sm">{c.name}</span>
@@ -86,6 +89,11 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
           </label>
         ))}
         {visible.length === 0 && <p className="p-3 text-sm text-zinc-500">Aucune chaîne.</p>}
+        {visible.length > shown && (
+          <button onClick={() => setShown((n) => n + 300)} className="w-full rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-900">
+            Afficher plus ({visible.length - shown} restantes)
+          </button>
+        )}
       </div>
       <div className="flex items-center gap-3">
         <button disabled={busy} onClick={save} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50">

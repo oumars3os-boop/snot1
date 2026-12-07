@@ -1,44 +1,38 @@
 "use client";
+import Link from "next/link";
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import VideoPlayer from "./VideoPlayer";
 
 export default function WatchClient({
-  url, title, kind, navIds, currentId,
+  url, title, kind, ext, prevId, nextId, backHref,
 }: {
-  url: string;
-  title: string;
-  kind: string;
-  navIds: string[];
-  currentId: string | null;
+  url: string; title: string; kind: string; ext?: string; prevId: string | null; nextId: string | null; backHref: string;
 }) {
   const router = useRouter();
-  const idx = currentId ? navIds.indexOf(currentId) : -1;
-  const prev = idx > 0 ? navIds[idx - 1] : null;
-  const next = idx >= 0 && idx < navIds.length - 1 ? navIds[idx + 1] : null;
+  const go = (id: string | null) => id && router.push(`/watch/${encodeURIComponent(id)}`);
 
+  // Pré-charge la chaîne suivante/précédente : le zapping devient quasi instantané
+  useEffect(() => {
+    if (prevId) router.prefetch(`/watch/${encodeURIComponent(prevId)}`);
+    if (nextId) router.prefetch(`/watch/${encodeURIComponent(nextId)}`);
+  }, [prevId, nextId, router]);
+
+  const btn = "rounded-lg border border-zinc-800 px-3 py-2 text-sm disabled:opacity-40 hover:bg-zinc-900";
   return (
     <div>
-      <VideoPlayer url={url} hls={kind === "live"} />
-      <div className="mt-4 flex items-center justify-between gap-3">
-        <h1 className="truncate text-lg font-semibold">{title}</h1>
-        {kind === "live" && (
-          <div className="flex gap-2">
-            <button
-              disabled={!prev}
-              onClick={() => prev && router.push(`/watch/${encodeURIComponent(prev)}`)}
-              className="rounded-lg border border-zinc-800 px-3 py-2 text-sm disabled:opacity-40 hover:bg-zinc-900"
-            >
-              ← Précédente
-            </button>
-            <button
-              disabled={!next}
-              onClick={() => next && router.push(`/watch/${encodeURIComponent(next)}`)}
-              className="rounded-lg border border-zinc-800 px-3 py-2 text-sm disabled:opacity-40 hover:bg-zinc-900"
-            >
-              Suivante →
-            </button>
-          </div>
-        )}
+      <VideoPlayer url={url} hls={kind === "live"} ext={ext} />
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h1>
+        <div className="flex gap-2">
+          <Link href={backHref} className={btn}>← Retour</Link>
+          {kind === "live" && (
+            <>
+              <button disabled={!prevId} onClick={() => go(prevId)} className={btn}>Précédente</button>
+              <button disabled={!nextId} onClick={() => go(nextId)} className={btn}>Suivante</button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

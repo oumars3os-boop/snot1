@@ -11,27 +11,37 @@ export default function PlaylistsManager() {
   const [form, setForm] = useState({ type: "api", name: "", url: "", server: "", username: "", password: "", text: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [info, setInfo] = useState<string | null>(null);
 
   async function load() {
     const res = await fetch("/api/playlists");
-    if (res.ok) setItems((await res.json()).playlists);
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) setItems(data.playlists);
+    else setError(data.error ?? `Erreur ${res.status}`);
   }
+  const summary = (st: any) =>
+    st ? `${st.channels} chaînes · ${st.movies} films · ${st.series} séries importés.${st.warnings?.length ? " Attention : " + st.warnings.join(" · ") : ""}` : null;
   useEffect(() => { load(); }, []);
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true); setError(null);
-    const res = await fetch("/api/playlists", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+    setBusy(true); setError(null); setInfo("Synchronisation en cours… un gros catalogue peut prendre jusqu'à une minute.");
+    let res: Response;
+    try {
+      res = await fetch("/api/playlists", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+    } catch { setBusy(false); setInfo(null); setError("Connexion perdue pendant la synchronisation."); return; }
     const data = await res.json().catch(() => ({}));
     setBusy(false);
-    if (!res.ok) { setError(data.error ?? "Erreur"); return; }
+    if (!res.ok) { setInfo(null); setError(data.error ?? `Erreur ${res.status}`); return; }
+    setInfo(summary(data.stats));
     setForm({ type: "api", name: "", url: "", server: "", username: "", password: "", text: "" });
     await load();
   }
   async function refresh(id: number) {
-    setBusy(true); setError(null);
-    const res = await fetch(`/api/playlists/${id}/refresh`, { method: "POST" });
-    if (!res.ok) setError((await res.json().catch(() => ({}))).error ?? "Échec du rafraîchissement");
+    setBusy(true); setError(null); setInfo("Rafraîchissement en cours…");
+    const res = await fetch(`/api/playlists/${id}/refresh`, { method: "POST" }).catch(() => null);
+    const data = await res?.json().catch(() => ({}));
+    if (!res || !res.ok) { setInfo(null); setError(data?.error ?? "Échec du rafraîchissement"); } else setInfo(summary(data.stats));
     setBusy(false);
     await load();
   }
@@ -66,6 +76,7 @@ export default function PlaylistsManager() {
         {form.type === "url" && <input className={input} placeholder="https://…/liste.m3u" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />}
         {form.type === "text" && <textarea className={input} rows={5} placeholder="#EXTINF:…" value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} />}
         {error && <p className="text-sm text-red-400">{error}</p>}
+        {info && <p className="text-sm text-emerald-400">{info}</p>}
         <button disabled={busy} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
           {busy ? "Synchronisation…" : "Ajouter et synchroniser"}
         </button>
@@ -80,7 +91,7 @@ export default function PlaylistsManager() {
                 {p.type} · {p.channelCount} chaînes · {p.movieCount} films · {p.seriesCount} séries
               </p>
             </div>
-            <button onClick={() => refresh(p.id)} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">Rafraîchir</button>
+            <button disabled={busy} onClick={() => refresh(p.id)} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">Rafraîchir</button>
             <button onClick={() => remove(p.id)} className="rounded-lg border border-red-900 px-3 py-1.5 text-xs text-red-400 hover:bg-red-950">Supprimer</button>
           </div>
         ))}

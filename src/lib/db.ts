@@ -214,7 +214,14 @@ const likeEsc = (s: string) => s.replace(/[\\%_]/g, (m) => "\\" + m);
 export interface UserRow { id: number; phone: string; password_hash: string; role: "admin" | "client"; expires_at: string | null; created_at: string; }
 export interface SessionRow { jti: string; user_id: number; device: string | null; ip: string | null; created_at: string; revoked: number; }
 export interface PlaylistRow { id: number; name: string; type: string; url: string | null; server: string | null; username: string | null; password: string | null; raw: string | null; active: number; created_at: string; }
-export interface ClientRow { id: number; phone: string; expiresAt: string | null; createdAt: string; channelCount: number; }
+export interface ClientRow {
+  id: number;
+  phone: string;
+  expiresAt: string | null;
+  createdAt: string;
+  channelCount: number;
+  activeSessions: { jti: string; device: string | null; ip: string | null; createdAt: string }[];
+}
 
 // ── Utilisateurs ─────────────────────────────────────────────────────────────
 export async function countUsers(): Promise<number> {
@@ -243,19 +250,41 @@ export async function updateClientExpiration(clientId: number, months: number): 
   const expiresAt = d.toISOString();
   await q(`UPDATE users SET expires_at = ? WHERE id = ? AND role = 'client'`, [expiresAt, clientId]);
 }
+export async function blockClient(clientId: number): Promise<void> {
+  await ensureDb();
+  await tx([
+    { text: `UPDATE users SET expires_at = ? WHERE id = ? AND role = 'client'`, args: [new Date(0).toISOString(), clientId] },
+    { text: `UPDATE sessions SET revoked = 1 WHERE user_id = ?`, args: [clientId] },
+  ]);
+}
 export async function listClients(): Promise<ClientRow[]> {
   await ensureDb();
-  const r = await q(`
+  const clients = await q(`
     SELECT u.id, u.phone, u.expires_at, u.created_at, COUNT(cc.channel_url) AS channel_count
     FROM users u LEFT JOIN client_channels cc ON cc.client_id = u.id
     WHERE u.role = 'client' GROUP BY u.id, u.phone, u.expires_at, u.created_at ORDER BY u.id DESC`);
-  return r.map((row) => ({
-    id: row.id,
-    phone: row.phone,
-    expiresAt: row.expires_at ? iso(row.expires_at) : null,
-    createdAt: iso(row.created_at),
-    channelCount: Number(row.channel_count),
-  })) as ClientRow[];
+
+  const out: ClientRow[] = [];
+  for (const c of clients) {
+    const sessions = await q(
+      `SELECT jti, device, ip, created_at FROM sessions WHERE user_id = ? AND revoked = 0 ORDER BY created_at DESC`,
+      [c.id]
+    );
+    out.push({
+      id: c.id,
+      phone: c.phone,
+      expiresAt: c.expires_at ? iso(c.expires_at) : null,
+      createdAt: iso(c.created_at),
+      channelCount: Number(c.channel_count),
+      activeSessions: sessions.map((s) => ({
+        jti: s.jti,
+        device: s.device,
+        ip: s.ip,
+        createdAt: iso(s.created_at),
+      })),
+    });
+  }
+  return out;
 }
 export async function updateUserPassword(id: number, hash: string): Promise<void> {
   await ensureDb();

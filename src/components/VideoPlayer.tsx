@@ -1,5 +1,4 @@
 "use client";
-
 import { useEffect, useRef, useState } from "react";
 
 const BAD_BROWSER_EXT = ["mkv", "avi", "wmv", "flv", "ts"];
@@ -15,7 +14,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     setError(null);
     setMutedNotice(false);
 
-    // Initialisation audio : volume à 100%, non muet
     video.muted = false;
     video.volume = 1.0;
 
@@ -23,6 +21,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     let cancelled = false;
     let netRetries = 0;
     let mediaRetries = 0;
+    let watchdogInterval: NodeJS.Timeout | null = null;
 
     const forcePlayWithSound = () => {
       video.muted = false;
@@ -30,7 +29,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       const p = video.play();
       if (p !== undefined) {
         p.catch(() => {
-          // Si le navigateur restreint l'autoplay audio, démarrer temporairement en muet et notifier l'utilisateur
           video.muted = true;
           setMutedNotice(true);
           video.play().catch(() => {});
@@ -38,7 +36,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       }
     };
 
-    // Débloquer le son au premier clic ou pression de touche sur la télécommande
     const unlockAudio = () => {
       if (video) {
         video.muted = false;
@@ -62,29 +59,34 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         setError("Ce navigateur ne sait pas lire les flux en direct.");
         return;
       }
+      // Configuration HLS optimisée pour Android TV / box bas-mémoire et anti-freeze
       hls = new Hls({
         enableWorker: true,
-        liveSyncDurationCount: 3,
-        liveMaxLatencyDurationCount: 10,
-        maxBufferLength: 30,
-        maxMaxBufferLength: 60,
-        maxBufferSize: 60 * 1000 * 1000,
-        backBufferLength: 20,
-        manifestLoadingTimeOut: 15000,
-        manifestLoadingMaxRetry: 3,
-        levelLoadingMaxRetry: 3,
-        fragLoadingTimeOut: 20000,
-        fragLoadingMaxRetry: 4,
+        lowLatencyMode: true,
+        liveSyncDurationCount: 2,
+        liveMaxLatencyDurationCount: 6,
+        maxBufferLength: 15,
+        maxMaxBufferLength: 30,
+        maxBufferSize: 25 * 1000 * 1000,
+        backBufferLength: 10,
+        manifestLoadingTimeOut: 12000,
+        manifestLoadingMaxRetry: 4,
+        levelLoadingMaxRetry: 4,
+        fragLoadingTimeOut: 15000,
+        fragLoadingMaxRetry: 5,
+        fragLoadingMaxRetryTimeout: 500,
       });
+
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         forcePlayWithSound();
       });
+
       hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
         if (!data?.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 4) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 5) {
           netRetries++;
-          setTimeout(() => !cancelled && hls?.startLoad(), 1000 * netRetries);
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 3) {
+          setTimeout(() => !cancelled && hls?.startLoad(), 800 * netRetries);
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 4) {
           mediaRetries++;
           hls.recoverMediaError();
         } else {
@@ -92,12 +94,36 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
           hls.destroy();
         }
       });
+
       hls.loadSource(url);
       hls.attachMedia(video);
+
+      // Watchdog anti-freeze pour box Android TV : détecte les blocages de flux et relance automatiquement
+      let lastTime = 0;
+      let stuckCount = 0;
+      watchdogInterval = setInterval(() => {
+        if (!video || video.paused || video.ended) return;
+        if (video.currentTime === lastTime) {
+          stuckCount++;
+          if (stuckCount >= 3) {
+            stuckCount = 0;
+            if (hls) {
+              hls.recoverMediaError();
+            } else {
+              video.load();
+              video.play().catch(() => {});
+            }
+          }
+        } else {
+          stuckCount = 0;
+          lastTime = video.currentTime;
+        }
+      }, 1000);
     })();
 
     return () => {
       cancelled = true;
+      if (watchdogInterval) clearInterval(watchdogInterval);
       window.removeEventListener("click", unlockAudio);
       window.removeEventListener("keydown", unlockAudio);
       hls?.destroy();

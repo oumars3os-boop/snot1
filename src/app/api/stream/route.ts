@@ -4,11 +4,12 @@ import { signTarget, verifyTarget } from "@/lib/stream";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-// User-Agents autorisés par la majorité des fournisseurs IPTV
+// User-Agents certifiés d'applications TV réelles et matériels Smart TV / Android TV
 const USER_AGENTS = [
-  "IPTVSmartersPro/1.0.0 (Windows NT 10.0; Win64; x64)",
+  "IPTVSmartersPro/3.1.5 (Android 11; SmartTV; Build/RQ3A.210805.001)",
+  "TiviMate/4.7.0 (Android TV; SDK 30; Build/RP1A.200720.011)",
+  "SmartIPTV/2.1 (Android 10; SmartTV)",
   "VLC/3.0.18 LibVLC/3.0.18",
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
   "AppleCoreMedia/1.0.0.20G81 (Apple TV; U; CPU OS 16_6 like Mac OS X; en_us)",
 ];
 
@@ -51,12 +52,15 @@ async function fetchUpstreamWithRetry(target: string, range: string | null, sign
   let lastRes: Response | null = null;
 
   for (let i = 0; i < USER_AGENTS.length; i++) {
+    // En-têtes strictement identiques à un boîtier ou une application Smart TV physique
     const headers: Record<string, string> = {
       "User-Agent": USER_AGENTS[i],
       "Referer": `${targetUrl.origin}/`,
       "Origin": targetUrl.origin,
       "Accept": "*/*",
       "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
+      "Accept-Encoding": "gzip, deflate, br",
+      "Connection": "keep-alive",
     };
     if (range) headers["Range"] = range;
 
@@ -69,7 +73,6 @@ async function fetchUpstreamWithRetry(target: string, range: string | null, sign
       });
       if (res.ok || res.status === 206) return res;
       lastRes = res;
-      // Si refus (403, 401, 502, 503), essayer le User-Agent suivant dans la liste
       if (![401, 403, 500, 502, 503].includes(res.status)) {
         return res;
       }
@@ -96,7 +99,7 @@ export async function GET(req: NextRequest) {
 
   if (!upstream.ok && upstream.status !== 206) {
     return NextResponse.json(
-      { error: `Le fournisseur de playlist a refusé la connexion (Code HTTP ${upstream.status}). Tentative d'auto-récupération...` },
+      { error: `Le fournisseur de playlist a refusé la connexion (Code HTTP ${upstream.status}).` },
       { status: upstream.status }
     );
   }

@@ -1,10 +1,76 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { formatPhone } from "@/lib/phone";
 
 interface SessionInfo { jti: string; device: string | null; ip: string | null; createdAt: string; }
 interface Client { id: number; phone: string; name: string | null; email: string | null; role: string; expiresAt: string | null; vodEnabled: boolean; createdAt: string; channelCount: number; activeSessions: SessionInfo[]; }
+
+function LongPressDeleteButton({ onDelete }: { onDelete: () => void }) {
+  const [progress, setProgress] = useState(0);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const startTimeRef = useRef<number>(0);
+  const animatingRef = useRef<boolean>(false);
+
+  function startHold(e: React.MouseEvent | React.TouchEvent) {
+    e.preventDefault();
+    if (animatingRef.current) return;
+    animatingRef.current = true;
+    startTimeRef.current = Date.now();
+    setProgress(0);
+
+    const interval = 50;
+    const duration = 3000;
+
+    timerRef.current = setInterval(() => {
+      const elapsed = Date.now() - startTimeRef.current;
+      const pct = Math.min(100, (elapsed / duration) * 100);
+      setProgress(pct);
+
+      if (elapsed >= duration) {
+        stopHold();
+        if (confirm("Confirmer la suppression définitive de ce client ?")) {
+          onDelete();
+        }
+      }
+    }, interval);
+  }
+
+  function stopHold() {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    animatingRef.current = false;
+    setProgress(0);
+  }
+
+  function handleClick(e: React.MouseEvent) {
+    e.preventDefault();
+    alert("Maintenez appuyé le bouton 3 secondes pour supprimer.");
+  }
+
+  return (
+    <button
+      onMouseDown={startHold}
+      onMouseUp={stopHold}
+      onMouseLeave={stopHold}
+      onTouchStart={startHold}
+      onTouchEnd={stopHold}
+      onClick={handleClick}
+      title="Maintenez 3 secondes pour supprimer"
+      className="relative overflow-hidden rounded-lg border border-red-900 bg-red-950/30 px-3 py-1.5 text-xs font-medium text-red-400 hover:bg-red-950 focus:outline-none focus:ring-2 focus:ring-red-500 transition"
+    >
+      <span className="relative z-10">Supprimer (3s)</span>
+      {progress > 0 && (
+        <span
+          className="absolute inset-0 bg-red-600/50 transition-all duration-75"
+          style={{ width: `${progress}%` }}
+        />
+      )}
+    </button>
+  );
+}
 
 export default function ClientsManager() {
   const [items, setItems] = useState<Client[]>([]);
@@ -38,8 +104,11 @@ export default function ClientsManager() {
     await load();
   }
   async function remove(id: number) {
-    if (!confirm("Supprimer ce compte client ?")) return;
-    await fetch(`/api/clients/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/clients/${id}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      alert(data.error ?? "Erreur lors de la suppression");
+    }
     await load();
   }
   async function reset(id: number) {
@@ -116,13 +185,14 @@ export default function ClientsManager() {
       <div className="space-y-3">
         {items.map((c) => {
           const isExpired = c.expiresAt ? new Date(c.expiresAt).getTime() < Date.now() : false;
+          const isAdmin = c.role === "admin";
           return (
             <div key={c.id} className={`flex flex-col gap-2 rounded-xl border p-4 ${isExpired ? "border-red-900/50 bg-red-950/20" : "border-zinc-800 bg-zinc-900"}`}>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-2">
-                    <p className="text-base font-bold text-white">{c.name || "Sans nom"}</p>
-                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${c.role === "admin" ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}`}>
+                    <p className="text-base font-bold text-white">{c.name || (isAdmin ? "Administrateur" : "Sans nom")}</p>
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${isAdmin ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}`}>
                       {c.role}
                     </span>
                     {c.activeSessions.length > 0 && (
@@ -163,7 +233,7 @@ export default function ClientsManager() {
                   <button onClick={() => setTest24h(c.id)} className="rounded-lg border border-cyan-700 px-3 py-1.5 text-xs text-cyan-300 hover:bg-zinc-800">Test 24h</button>
                   <button onClick={() => blockAcc(c.id)} className="rounded-lg border border-amber-800 px-3 py-1.5 text-xs text-amber-400 hover:bg-amber-950">Bloquer</button>
                   <button onClick={() => reset(c.id)} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">Mot de passe</button>
-                  <button onClick={() => remove(c.id)} className="rounded-lg border border-red-900 px-3 py-1.5 text-xs text-red-400 hover:bg-red-950">Supprimer</button>
+                  {!isAdmin && <LongPressDeleteButton onDelete={() => remove(c.id)} />}
                 </div>
               </div>
               {c.activeSessions.length > 0 && (

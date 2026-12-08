@@ -22,26 +22,32 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-
-    // Réinitialisation propre de l'état d'erreur et de chargement à chaque changement d'URL
     setLoading(true);
     setError(null);
 
+    // Son actif automatiquement à 100% et non muet dès l'entrée dans le film/flux
     video.muted = false;
     video.volume = 1.0;
 
     let hls: any = null;
     let cancelled = false;
+    let netRetries = 0;
+    let mediaRetries = 0;
     let watchdogInterval: NodeJS.Timeout | null = null;
+    let refreshInterval: NodeJS.Timeout | null = null;
     let reloadTimeout: NodeJS.Timeout | null = null;
 
-    const forcePlay = () => {
+    const forcePlayWithSound = () => {
       video.muted = false;
       video.volume = 1.0;
       const p = video.play();
       if (p !== undefined) {
-        p.catch(() => {
-          video.muted = true;
+        p.catch((err) => {
+          console.warn("Autoplay audio restriction:", err);
+          // Sur Box Android TV / Décodeur / App native : pas de restriction autoplay.
+          // Sur navigateur web standard : tentative de relance avec son actif.
+          video.muted = false;
+          video.volume = 1.0;
           video.play().catch(() => {});
         });
       }
@@ -54,33 +60,25 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     };
     video.addEventListener("encrypted", handleEncrypted);
 
-    // Rechargement de secours sans modifier l'URL signée (ne modifie pas l'URL pour ne pas casser HMAC/403)
+    // Système de rechargement anti-cache forcé si le chargement dépasse 5 secondes (anti-écran noir)
     reloadTimeout = setTimeout(() => {
       if (video && video.readyState < 2 && !cancelled && !error) {
+        const sep = url.includes("?") ? "&" : "?";
+        const antiCacheUrl = `${url}${sep}t=${Date.now()}`;
         if (hls) {
-          try {
-            hls.stopLoad();
-            hls.startLoad();
-          } catch {}
+          hls.loadSource(antiCacheUrl);
         } else {
-          video.load();
-          forcePlay();
+          video.src = antiCacheUrl;
+          forcePlayWithSound();
         }
       }
-    }, 6000);
+    }, 5000);
 
     const initPlayer = async () => {
-      const isMaintenance = /maintenance/i.test(url) || (/\.mp4(\?|$)/i.test(url) && !url.startsWith("/api/stream") && isHls);
-      if (isMaintenance) {
-        setError("Cette chaîne est indisponible pour le moment.");
-        setLoading(false);
-        return;
-      }
-
       const isM3u8 = url.toLowerCase().includes(".m3u8");
       if (!isHls || !isM3u8) {
         video.src = url;
-        forcePlay();
+        forcePlayWithSound();
         return;
       }
 
@@ -89,7 +87,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
 
       if (!Hls.isSupported()) {
         video.src = url;
-        forcePlay();
+        forcePlayWithSound();
         return;
       }
 
@@ -115,53 +113,51 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setLoading(false);
-        forcePlay();
+        forcePlayWithSound();
       });
 
       hls.on(Hls.Events.FRAG_LOADED, () => {
         setLoading(false);
       });
 
-      // Gestion spécifique des types d'erreurs HLS
       hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
         if (!data?.fatal) return;
-
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          try { hls.startLoad(); } catch {}
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          try { hls.recoverMediaError(); } catch {}
-        } else {
-          setError("Cette chaîne est indisponible pour le moment.");
-          setLoading(false);
-          try { hls.destroy(); } catch {}
-        }
+        try {
+          hls.recoverMediaError();
+          hls.startLoad();
+        } catch {}
       });
 
       hls.loadSource(url);
       hls.attachMedia(video);
 
-      // Watchdog anti-freeze (relance silencieuse si la vidéo est bloquée)
+      // Actualisation forcée en arrière-plan toutes les 5 secondes
+      refreshInterval = setInterval(() => {
+        if (hls && !cancelled) {
+          try { hls.startLoad(); } catch {}
+        }
+      }, 5000);
+
+      // Watchdog anti-freeze
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {
         if (!video || video.paused || video.ended) {
-          if (isHls && video && video.paused && !cancelled && !error) {
+          if (isHls && video && video.paused && !cancelled) {
             video.play().catch(() => {});
           }
           return;
         }
         if (video.currentTime === lastTime) {
           stuckCount++;
-          if (stuckCount >= 3) {
+          if (stuckCount >= 2) {
             stuckCount = 0;
             if (hls) {
-              try {
-                hls.recoverMediaError();
-                hls.startLoad();
-              } catch {}
+              hls.recoverMediaError();
+              hls.startLoad();
             } else {
               video.load();
-              forcePlay();
+              forcePlayWithSound();
             }
           }
         } else {
@@ -179,6 +175,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     return () => {
       cancelled = true;
       if (watchdogInterval) clearInterval(watchdogInterval);
+      if (refreshInterval) clearInterval(refreshInterval);
       if (reloadTimeout) clearTimeout(reloadTimeout);
       video.removeEventListener("playing", handlePlaying);
       video.removeEventListener("encrypted", handleEncrypted);
@@ -201,12 +198,17 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         webkit-playsinline="true"
         poster={poster}
         preload="auto"
+        onPlay={(e) => {
+          if (isHls && e.currentTarget.paused) {
+            e.currentTarget.play().catch(() => {});
+          }
+        }}
         className="h-full w-full object-contain bg-black"
       />
       {loading && !error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/90 gap-3">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
-          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Connexion à la chaîne en cours…</p>
+          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Connexion à la vidéo en cours…</p>
         </div>
       )}
       {error && (

@@ -1,10 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 export default function ClientHomeDashboard() {
+  const router = useRouter();
   const [macAddr, setMacAddr] = useState("01:47:00:24:00:20");
+  const [countdown, setCountdown] = useState<number | null>(3);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     try {
@@ -18,9 +22,45 @@ export default function ClientHomeDashboard() {
     } catch {}
   }, []);
 
-  function launchYouTube() {
+  // Compte à rebours automatique de 3 à 0 sur l'accueil pour lancer automatiquement la TV en direct
+  useEffect(() => {
     try {
-      // Activer l'application YouTube native installée sur la box Android TV ou le téléphone
+      const returned = sessionStorage.getItem("snot_returned_menu");
+      if (returned) {
+        setCountdown(null);
+        return;
+      }
+    } catch {}
+
+    setCountdown(3);
+    let count = 3;
+    timerRef.current = setInterval(() => {
+      count -= 1;
+      if (count <= 0) {
+        if (timerRef.current) clearInterval(timerRef.current);
+        setCountdown(null);
+        router.push("/live");
+      } else {
+        setCountdown(count);
+      }
+    }, 1000);
+
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [router]);
+
+  function cancelTimer() {
+    if (timerRef.current) clearInterval(timerRef.current);
+    setCountdown(null);
+    try {
+      sessionStorage.setItem("snot_returned_menu", "true");
+    } catch {}
+  }
+
+  function launchYouTube() {
+    cancelTimer();
+    try {
       window.location.href = "intent://#Intent;package=com.google.android.youtube;end";
     } catch {
       try {
@@ -36,16 +76,16 @@ export default function ClientHomeDashboard() {
       {/* Barre de navigation supérieure style TV Launcher */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
         <div className="flex flex-wrap items-center gap-2 sm:gap-4">
-          <Link href="/" className="flex items-center gap-2 rounded-xl bg-brand-600/20 border border-brand-500/40 px-4 py-2 text-sm font-bold text-white shadow-md focus:outline-none focus:ring-4 focus:ring-brand-500">
+          <Link href="/" onClick={cancelTimer} className="flex items-center gap-2 rounded-xl bg-brand-600/20 border border-brand-500/40 px-4 py-2 text-sm font-bold text-white shadow-md focus:outline-none focus:ring-4 focus:ring-brand-500">
             🏠 Accueil
           </Link>
-          <Link href="/live" className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500">
+          <Link href="/live" onClick={cancelTimer} className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500">
             ⭐ Favoris & Chaînes
           </Link>
-          <Link href="/movies" className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500">
+          <Link href="/movies" onClick={cancelTimer} className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500">
             🎬 Films
           </Link>
-          <Link href="/series" className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500">
+          <Link href="/series" onClick={cancelTimer} className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500">
             🍿 Séries
           </Link>
         </div>
@@ -54,7 +94,7 @@ export default function ClientHomeDashboard() {
           <div className="rounded-xl bg-zinc-900 border border-zinc-800 px-4 py-2 text-xs font-mono font-semibold text-zinc-400">
             MAC: {macAddr}
           </div>
-          <Link href="/clients" className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500" title="Paramètres">
+          <Link href="/clients" onClick={cancelTimer} className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500" title="Paramètres">
             ⚙️
           </Link>
         </div>
@@ -63,20 +103,23 @@ export default function ClientHomeDashboard() {
       {/* Message d'en-tête */}
       <div className="text-center py-2">
         <p className="text-sm sm:text-base font-medium text-zinc-400">
-          Sélectionnez une option pour lancer automatiquement votre application ou votre vidéo
+          {countdown !== null && countdown > 0
+            ? `⏳ Lancement automatique de la TV en direct dans ${countdown}s...`
+            : "Sélectionnez une option pour lancer automatiquement votre application ou votre vidéo"}
         </p>
       </div>
 
-      {/* Grille des 4 cartes principales (Live TV mène à /live avec Favoris et Toutes les chaînes) */}
+      {/* Grille des 4 cartes principales */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        {/* Carte 1 : LIVE TV (Violet) -> Mène à /live (Mes favoris & Toutes les chaînes) */}
+        {/* Carte 1 : LIVE TV (Violet) -> Lancement automatique après compte à rebours 3s -> 0 */}
         <Link
           href="/live"
+          onClick={cancelTimer}
           className="group relative flex flex-col justify-between rounded-3xl bg-[#6332c5] p-6 text-white shadow-2xl transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-4 focus:ring-white min-h-[200px]"
         >
           <div className="space-y-2">
-            <span className="inline-block rounded-lg bg-black/30 px-3 py-1 text-xs font-bold tracking-wider uppercase">
-              LIVE TV
+            <span className="inline-block rounded-lg bg-black/30 px-3 py-1 text-xs font-bold tracking-wider uppercase animate-pulse">
+              {countdown !== null && countdown > 0 ? `⏳ LANCEMENT (${countdown}s)` : "LIVE TV"}
             </span>
             <div className="flex items-center gap-3 pt-2">
               <span className="text-3xl">📺</span>
@@ -84,13 +127,14 @@ export default function ClientHomeDashboard() {
             </div>
           </div>
           <p className="text-xs sm:text-sm text-purple-200 font-medium pt-4">
-            Chaînes en direct & Favoris décodeur
+            {countdown !== null && countdown > 0 ? `Démarrage automatique dans ${countdown}s...` : "Chaînes en direct & Favoris décodeur"}
           </p>
         </Link>
 
         {/* Carte 2 : MOVIES */}
         <Link
           href="/movies"
+          onClick={cancelTimer}
           className="group relative flex flex-col justify-between rounded-3xl bg-[#374151] p-6 text-white shadow-2xl transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-4 focus:ring-white min-h-[200px]"
         >
           <div className="space-y-2">
@@ -110,6 +154,7 @@ export default function ClientHomeDashboard() {
         {/* Carte 3 : SERIES */}
         <Link
           href="/series"
+          onClick={cancelTimer}
           className="group relative flex flex-col justify-between rounded-3xl bg-[#7c2d12] p-6 text-white shadow-2xl transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-4 focus:ring-white min-h-[200px]"
         >
           <div className="space-y-2">

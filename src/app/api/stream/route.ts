@@ -4,13 +4,14 @@ import { signTarget, verifyTarget } from "@/lib/stream";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-// User-Agents camouflés imitant l'application officielle CanalPlus Sport et boîtiers TV officiels
+// Liste de fausses identités (Caméléon) pour tromper le fournisseur IPTV
 const USER_AGENTS = [
   "CanalPlusSport/5.12.0 (Android TV; SDK 30; Build/RP1A.200720.011)",
   "CanalPlus/6.11.0 (Android 11; SmartTV; Build/RQ3A.210805.001)",
   "IPTVSmartersPro/3.1.5 (Android 11; SmartTV; Build/RQ3A.210805.001)",
   "TiviMate/4.7.0 (Android TV; SDK 30; Build/RP1A.200720.011)",
   "VLC/3.0.18 LibVLC/3.0.18",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
 ];
 
 function isManifest(target: string, contentType: string | null): boolean {
@@ -52,8 +53,12 @@ async function fetchUpstreamWithRetry(target: string, range: string | null, sign
   let lastRes: Response | null = null;
 
   for (let i = 0; i < USER_AGENTS.length; i++) {
+    // 🎭 TECHNIQUE CAMÉLÉON : Rotation aléatoire de l'User-Agent et fausse IP client (X-Forwarded-For)
+    const randomUA = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
+    const fakeIp = `192.168.${Math.floor(Math.random() * 250) + 1}.${Math.floor(Math.random() * 250) + 1}`;
+
     const headers: Record<string, string> = {
-      "User-Agent": USER_AGENTS[i],
+      "User-Agent": randomUA,
       "Referer": `${targetUrl.origin}/`,
       "Origin": targetUrl.origin,
       "Accept": "video/mp4,video/webm,video/*,*/*;q=0.8",
@@ -61,6 +66,7 @@ async function fetchUpstreamWithRetry(target: string, range: string | null, sign
       "Accept-Encoding": "identity",
       "Connection": "keep-alive",
       "X-Requested-With": "com.canalplus.androidtv",
+      "X-Forwarded-For": fakeIp,
     };
     if (range) headers["Range"] = range;
 
@@ -119,6 +125,7 @@ export async function GET(req: NextRequest) {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, OPTIONS",
     "Access-Control-Allow-Headers": "Range, Content-Type",
+    "X-Powered-By": "",
   };
 
   const ctype = upstream.headers.get("content-type");

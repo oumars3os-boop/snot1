@@ -69,7 +69,9 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext, next
     };
 
     const initPlayer = async () => {
-      if (!isHls) {
+      // Si ce n'est pas du HLS manifest (.m3u8), lecture native directe (ex: flux .ts direct)
+      const isM3u8 = url.toLowerCase().includes(".m3u8");
+      if (!isHls || !isM3u8) {
         video.src = url;
         forcePlay();
         return;
@@ -113,23 +115,19 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext, next
         hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
           if (!data?.fatal) return;
 
-          // Interception des erreurs de décodage, #UnidentifiedEnd et blocages de buffer
           const errString = JSON.stringify(data);
           if (errString.includes("UnidentifiedEnd") || data.type === Hls.ErrorTypes.MEDIA_ERROR || data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
             failAttempts++;
             if (failAttempts === 1) {
-              // Étape 1 : Douce (recoverMediaError)
               try {
                 hls.recoverMediaError();
                 hls.startLoad();
               } catch {}
             } else if (failAttempts === 2) {
-              // Étape 2 : Dure (Reconstruction complète de l'instance HLS)
               try {
                 setupHlsInstance();
               } catch {}
             } else {
-              // Étape 3 : Bascule vers la chaîne suivante
               handleErrorReset();
             }
           } else {
@@ -153,7 +151,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext, next
         }
       }, 5000);
 
-      // Watchdog anti-freeze (détecte si video.currentTime est figé)
+      // Watchdog anti-freeze
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {
@@ -191,7 +189,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext, next
 
     initPlayer();
 
-    // Optimisation mémoire WebView / Android stricte au démontage
     return () => {
       cancelled = true;
       if (watchdogInterval) clearInterval(watchdogInterval);

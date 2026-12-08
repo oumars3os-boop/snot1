@@ -22,19 +22,17 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+
+    // Réinitialisation propre de l'état d'erreur et de chargement à chaque changement d'URL
     setLoading(true);
     setError(null);
 
-    // Son actif automatiquement à 100% sans aucun bouton ni interface de volume
     video.muted = false;
     video.volume = 1.0;
 
     let hls: any = null;
     let cancelled = false;
-    let netRetries = 0;
-    let mediaRetries = 0;
     let watchdogInterval: NodeJS.Timeout | null = null;
-    let refreshInterval: NodeJS.Timeout | null = null;
     let reloadTimeout: NodeJS.Timeout | null = null;
 
     const forcePlay = () => {
@@ -51,24 +49,25 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
 
     // Détection de flux protégé par DRM (chiffrement)
     const handleEncrypted = () => {
-      setError("Cette chaîne sportive est protégée par un DRM (chiffrement propriétaire) et ne peut pas être lue.");
+      setError("Cette chaîne est protégée par un DRM et ne peut pas être lue.");
       setLoading(false);
     };
     video.addEventListener("encrypted", handleEncrypted);
 
-    // Système de rechargement anti-cache forcé si le chargement dépasse 5 secondes (anti-écran noir)
+    // Rechargement de secours sans modifier l'URL signée (ne modifie pas l'URL pour ne pas casser HMAC/403)
     reloadTimeout = setTimeout(() => {
-      if (video && video.readyState < 2 && !cancelled) {
-        const sep = url.includes("?") ? "&" : "?";
-        const antiCacheUrl = `${url}${sep}t=${Date.now()}`;
+      if (video && video.readyState < 2 && !cancelled && !error) {
         if (hls) {
-          hls.loadSource(antiCacheUrl);
+          try {
+            hls.stopLoad();
+            hls.startLoad();
+          } catch {}
         } else {
-          video.src = antiCacheUrl;
+          video.load();
           forcePlay();
         }
       }
-    }, 5000);
+    }, 6000);
 
     const initPlayer = async () => {
       const isM3u8 = url.toLowerCase().includes(".m3u8");
@@ -88,7 +87,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       }
 
       hls = new Hls({
-        enableWorker: true, // Support des flux MPEG-TS (.ts) et HLS en arrière-plan
+        enableWorker: true,
         lowLatencyMode: false,
         liveSyncDurationCount: 10,
         liveMaxLatencyDurationCount: 20,
@@ -116,41 +115,43 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         setLoading(false);
       });
 
+      // Gestion spécifique des types d'erreurs HLS
       hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
         if (!data?.fatal) return;
-        try {
-          hls.recoverMediaError();
-          hls.startLoad();
-        } catch {}
+
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          try { hls.startLoad(); } catch {}
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          try { hls.recoverMediaError(); } catch {}
+        } else {
+          setError("Cette chaîne est indisponible pour le moment.");
+          setLoading(false);
+          try { hls.destroy(); } catch {}
+        }
       });
 
       hls.loadSource(url);
       hls.attachMedia(video);
 
-      // Actualisation forcée en arrière-plan toutes les 5 secondes
-      refreshInterval = setInterval(() => {
-        if (hls && !cancelled) {
-          try { hls.startLoad(); } catch {}
-        }
-      }, 5000);
-
-      // Watchdog anti-freeze
+      // Watchdog anti-freeze (relance silencieuse si la vidéo est bloquée)
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {
         if (!video || video.paused || video.ended) {
-          if (isHls && video && video.paused && !cancelled) {
+          if (isHls && video && video.paused && !cancelled && !error) {
             video.play().catch(() => {});
           }
           return;
         }
         if (video.currentTime === lastTime) {
           stuckCount++;
-          if (stuckCount >= 2) {
+          if (stuckCount >= 3) {
             stuckCount = 0;
             if (hls) {
-              hls.recoverMediaError();
-              hls.startLoad();
+              try {
+                hls.recoverMediaError();
+                hls.startLoad();
+              } catch {}
             } else {
               video.load();
               forcePlay();
@@ -171,7 +172,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     return () => {
       cancelled = true;
       if (watchdogInterval) clearInterval(watchdogInterval);
-      if (refreshInterval) clearInterval(refreshInterval);
       if (reloadTimeout) clearTimeout(reloadTimeout);
       video.removeEventListener("playing", handlePlaying);
       video.removeEventListener("encrypted", handleEncrypted);
@@ -182,6 +182,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     };
   }, [url, isHls]);
 
+  const unsupported = !isHls && ext && BAD_BROWSER_EXT.includes(ext.toLowerCase());
   return (
     <div className="relative h-full w-full bg-black flex items-center justify-center overflow-hidden select-none">
       <video
@@ -194,17 +195,12 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         webkit-playsinline="true"
         poster={poster}
         preload="auto"
-        onPlay={(e) => {
-          if (isHls && e.currentTarget.paused) {
-            e.currentTarget.play().catch(() => {});
-          }
-        }}
         className="h-full w-full object-contain bg-black"
       />
       {loading && !error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/90 gap-3">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
-          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Connexion à la chaîne sportive en cours…</p>
+          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Connexion à la chaîne en cours…</p>
         </div>
       )}
       {error && (

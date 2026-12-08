@@ -70,6 +70,13 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     }, 6000);
 
     const initPlayer = async () => {
+      const isMaintenance = /maintenance/i.test(url) || (/\.mp4(\?|$)/i.test(url) && !url.startsWith("/api/stream") && isHls);
+      if (isMaintenance) {
+        setError("Cette chaîne est indisponible pour le moment.");
+        setLoading(false);
+        return;
+      }
+
       const isM3u8 = url.toLowerCase().includes(".m3u8");
       if (!isHls || !isM3u8) {
         video.src = url;
@@ -190,7 +197,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         controls={false}
         autoPlay
         playsInline
-        crossOrigin="anonymous"
         // @ts-ignore
         webkit-playsinline="true"
         poster={poster}

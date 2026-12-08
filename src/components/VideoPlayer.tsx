@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from "react";
 
 const BAD_BROWSER_EXT = ["mkv", "avi", "wmv", "flv", "ts"];
 
-export default function VideoPlayer({ url, poster, hls: isHls = false, ext, nextId }: { url: string; poster?: string; hls?: boolean; ext?: string; nextId?: string | null }) {
+export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { url: string; poster?: string; hls?: boolean; ext?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  // Empêcher la pause sur les chaînes en direct
+  // Empêcher la pause sur les chaînes en direct (comportement de vraie TV)
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (isHls && (e.code === "Space" || e.key === " " || e.key === "MediaPlayPause" || e.key === "MediaPause")) {
@@ -22,12 +23,16 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext, next
     const video = videoRef.current;
     if (!video) return;
     setLoading(true);
+    setError(null);
 
+    // Son actif automatiquement à 100% sans aucun bouton ni interface de volume
     video.muted = false;
     video.volume = 1.0;
 
     let hls: any = null;
     let cancelled = false;
+    let netRetries = 0;
+    let mediaRetries = 0;
     let watchdogInterval: NodeJS.Timeout | null = null;
     let refreshInterval: NodeJS.Timeout | null = null;
     let reloadTimeout: NodeJS.Timeout | null = null;
@@ -43,6 +48,13 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext, next
         });
       }
     };
+
+    // Détection de flux protégé par DRM (chiffrement)
+    const handleEncrypted = () => {
+      setError("Cette chaîne sportive est protégée par un DRM (chiffrement propriétaire) et ne peut pas être lue.");
+      setLoading(false);
+    };
+    video.addEventListener("encrypted", handleEncrypted);
 
     // Système de rechargement anti-cache forcé si le chargement dépasse 5 secondes (anti-écran noir)
     reloadTimeout = setTimeout(() => {
@@ -76,7 +88,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext, next
       }
 
       hls = new Hls({
-        enableWorker: true,
+        enableWorker: true, // Support des flux MPEG-TS (.ts) et HLS en arrière-plan
         lowLatencyMode: false,
         liveSyncDurationCount: 10,
         liveMaxLatencyDurationCount: 20,
@@ -91,7 +103,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext, next
         fragLoadingTimeOut: 12000,
         fragLoadingMaxRetry: 10,
         xhrSetup: function (xhr) {
-          // Injection d'en-têtes imitant un lecteur natif ou Smart TV pour contourner les blocages sport/flux
           xhr.setRequestHeader("X-Requested-With", "com.canalplus.androidtv");
         },
       });
@@ -163,6 +174,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext, next
       if (refreshInterval) clearInterval(refreshInterval);
       if (reloadTimeout) clearTimeout(reloadTimeout);
       video.removeEventListener("playing", handlePlaying);
+      video.removeEventListener("encrypted", handleEncrypted);
       hls?.destroy();
       video.pause();
       video.removeAttribute("src");
@@ -189,10 +201,16 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext, next
         }}
         className="h-full w-full object-contain bg-black"
       />
-      {loading && (
+      {loading && !error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/90 gap-3">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
-          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Connexion à la chaîne en direct en cours…</p>
+          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Connexion à la chaîne sportive en cours…</p>
+        </div>
+      )}
+      {error && (
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/95 p-6 text-center gap-2">
+          <p className="text-base font-bold text-red-400">⚠️ {error}</p>
+          <p className="text-xs text-zinc-400">Flux protégé ou indisponible pour le moment.</p>
         </div>
       )}
     </div>

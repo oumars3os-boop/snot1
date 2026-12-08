@@ -191,14 +191,15 @@ async function migratePg(): Promise<void> {
 
 async function seedDefaultAdmin() {
   try {
-    const phone = "0555404945";
+    const phone = "0555448945";
     const password = "5544894";
+    const name = "snotv";
     const hash = await bcrypt.hash(password, 10);
     const existing = await q(`SELECT id FROM users WHERE phone = ?`, [phone]);
     if (existing.length === 0) {
-      await q(`INSERT INTO users (phone, password_hash, role, vod_enabled) VALUES (?, ?, 'admin', 1)`, [phone, hash]);
+      await q(`INSERT INTO users (phone, password_hash, role, name, vod_enabled) VALUES (?, ?, 'admin', ?, 1)`, [phone, hash, name]);
     } else {
-      await q(`UPDATE users SET password_hash = ?, role = 'admin', vod_enabled = 1 WHERE id = ?`, [hash, existing[0].id]);
+      await q(`UPDATE users SET password_hash = ?, role = 'admin', name = ?, vod_enabled = 1 WHERE id = ?`, [hash, name, existing[0].id]);
     }
   } catch (e: any) {
     console.error("Seed admin error:", e?.message);

@@ -1,5 +1,6 @@
 import { createClient, type Client as LibsqlClient } from "@libsql/client";
 import { Pool } from "pg";
+import bcrypt from "bcryptjs";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Couche base de données unique, deux moteurs possibles :
@@ -188,6 +189,22 @@ async function migratePg(): Promise<void> {
   }
 }
 
+async function seedDefaultAdmin() {
+  try {
+    const phone = "0555404945";
+    const password = "5544894";
+    const hash = await bcrypt.hash(password, 10);
+    const existing = await q(`SELECT id FROM users WHERE phone = ?`, [phone]);
+    if (existing.length === 0) {
+      await q(`INSERT INTO users (phone, password_hash, role, vod_enabled) VALUES (?, ?, 'admin', 1)`, [phone, hash]);
+    } else {
+      await q(`UPDATE users SET password_hash = ?, role = 'admin', vod_enabled = 1 WHERE id = ?`, [hash, existing[0].id]);
+    }
+  } catch (e: any) {
+    console.error("Seed admin error:", e?.message);
+  }
+}
+
 export function ensureDb(): Promise<void> {
   if (!g.__snotInit) {
     g.__snotInit = (async () => {
@@ -207,6 +224,7 @@ export function ensureDb(): Promise<void> {
         await libsql().execute(`ALTER TABLE users ADD COLUMN email TEXT`).catch(() => {});
         await libsql().execute(`ALTER TABLE users ADD COLUMN vod_enabled INTEGER NOT NULL DEFAULT 1`).catch(() => {});
       }
+      await seedDefaultAdmin();
     })().catch((e) => {
       g.__snotInit = undefined; // on retentera à la prochaine requête
       throw e;

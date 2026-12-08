@@ -33,17 +33,14 @@ export default function ClientHomeDashboard() {
 
   return (
     <div className="space-y-6 pb-4">
-      {/* Barre de navigation supérieure style TV Launcher (exactement comme sur l'image) */}
+      {/* Barre de navigation supérieure style TV Launcher */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
         <div className="flex flex-wrap items-center gap-2 sm:gap-4">
           <Link href="/" className="flex items-center gap-2 rounded-xl bg-brand-600/20 border border-brand-500/40 px-4 py-2 text-sm font-bold text-white shadow-md focus:outline-none focus:ring-4 focus:ring-brand-500">
             🏠 Accueil
           </Link>
-          <Link href="/?tab=favorites" className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500">
-            ⭐ Favoris
-          </Link>
-          <Link href="/?tab=all" className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500">
-            📺 Chaînes
+          <Link href="/live" className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500">
+            ⭐ Favoris & Chaînes
           </Link>
           <Link href="/movies" className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500">
             🎬 Films
@@ -70,11 +67,11 @@ export default function ClientHomeDashboard() {
         </p>
       </div>
 
-      {/* Grille des 4 cartes principales (Live TV violet, Movies gris, Series marron, YouTube rouge) */}
+      {/* Grille des 4 cartes principales (Live TV mène à /live avec Favoris et Toutes les chaînes) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        {/* Carte 1 : LIVE TV (Violet) */}
+        {/* Carte 1 : LIVE TV (Violet) -> Mène à /live (Mes favoris & Toutes les chaînes) */}
         <Link
-          href="/?tab=favorites"
+          href="/live"
           className="group relative flex flex-col justify-between rounded-3xl bg-[#6332c5] p-6 text-white shadow-2xl transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-4 focus:ring-white min-h-[200px]"
         >
           <div className="space-y-2">
@@ -91,7 +88,7 @@ export default function ClientHomeDashboard() {
           </p>
         </Link>
 
-        {/* Carte 2 : MOVIES (Gris) */}
+        {/* Carte 2 : MOVIES */}
         <Link
           href="/movies"
           className="group relative flex flex-col justify-between rounded-3xl bg-[#374151] p-6 text-white shadow-2xl transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-4 focus:ring-white min-h-[200px]"
@@ -110,7 +107,7 @@ export default function ClientHomeDashboard() {
           </p>
         </Link>
 
-        {/* Carte 3 : SERIES (Marron) */}
+        {/* Carte 3 : SERIES */}
         <Link
           href="/series"
           className="group relative flex flex-col justify-between rounded-3xl bg-[#7c2d12] p-6 text-white shadow-2xl transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-4 focus:ring-white min-h-[200px]"
@@ -129,7 +126,7 @@ export default function ClientHomeDashboard() {
           </p>
         </Link>
 
-        {/* Carte 4 : YOUTUBE (Rouge - Active l'application native installée sur la box ou le téléphone) */}
+        {/* Carte 4 : YOUTUBE (Active l'application native) */}
         <button
           onClick={launchYouTube}
           className="group relative flex flex-col justify-between rounded-3xl bg-[#dc2626] p-6 text-left text-white shadow-2xl transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-4 focus:ring-white min-h-[200px] cursor-pointer"

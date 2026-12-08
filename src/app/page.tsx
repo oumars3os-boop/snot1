@@ -1,26 +1,20 @@
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
-import { catalogCounts, pageChannels } from "@/lib/catalog";
-import { readParams, type SP } from "@/lib/params";
+import { catalogCounts } from "@/lib/catalog";
 import Header from "@/components/Header";
-import CatalogFilters from "@/components/CatalogFilters";
-import Pagination from "@/components/Pagination";
 import ErrorBox from "@/components/ErrorBox";
-import ClientChannelsView from "@/components/ClientChannelsView";
 import ClientHomeDashboard from "@/components/ClientHomeDashboard";
 
 export const dynamic = "force-dynamic";
 
-export default async function Home({ searchParams }: { searchParams: Promise<SP> }) {
+export default async function Home() {
   const user = await getCurrentUser();
-  const { q, group, page } = readParams(await searchParams);
   const isAdmin = user?.role === "admin";
 
-  let data: Awaited<ReturnType<typeof pageChannels>> | null = null;
   let counts: Awaited<ReturnType<typeof catalogCounts>> | null = null;
   let error: string | null = null;
   try {
-    [data, counts] = await Promise.all([pageChannels(user, { q, group, page }), isAdmin ? catalogCounts() : Promise.resolve(null)]);
+    counts = isAdmin ? await catalogCounts() : null;
   } catch (e: any) {
     error = e?.message ?? "Erreur inconnue";
   }
@@ -34,32 +28,19 @@ export default async function Home({ searchParams }: { searchParams: Promise<SP>
         {!isAdmin && <ClientHomeDashboard />}
 
         {isAdmin && (
-          <section className="mb-8">
-            <h1 className="mb-1 text-2xl font-bold">Administration</h1>
-            {counts && <p className="mb-4 text-sm text-zinc-400">{counts.channels} chaînes · {counts.movies} films · {counts.series} séries dans le catalogue.</p>}
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Link href="/playlists" className="rounded-xl border border-zinc-800 bg-zinc-900 p-5 hover:border-brand-500">Playlists</Link>
-              <Link href="/clients" className="rounded-xl border border-zinc-800 bg-zinc-900 p-5 hover:border-brand-500">Clients</Link>
-              <Link href="/sessions" className="rounded-xl border border-zinc-800 bg-zinc-900 p-5 hover:border-brand-500">Appareils</Link>
+          <section className="space-y-6">
+            <h1 className="text-2xl font-bold">Administration SNOT</h1>
+            {counts && <p className="text-sm text-zinc-400">{counts.channels} chaînes · {counts.movies} films · {counts.series} séries dans le catalogue.</p>}
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Link href="/playlists" className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 hover:border-brand-500 font-semibold">📁 Gérer les Playlists</Link>
+              <Link href="/clients" className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 hover:border-brand-500 font-semibold">👥 Gérer les Clients</Link>
+              <Link href="/sessions" className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 hover:border-brand-500 font-semibold">📱 Appareils connectés</Link>
             </div>
-          </section>
-        )}
-
-        {data && (
-          <section>
-            {isAdmin ? (
-              <>
-                <div className="mb-4">
-                  <h2 className="text-2xl font-bold">Chaînes en direct (Administration)</h2>
-                  <p className="text-xs text-zinc-400">{data.total} chaîne(s){q || group ? " trouvée(s)" : " disponible(s)"}</p>
-                </div>
-                <CatalogFilters action="/" q={q} group={group} groups={data.groups} placeholder="Rechercher une chaîne…" />
-                <ClientChannelsView items={data.items} />
-                <Pagination basePath="/" q={q} group={group} page={data.page} pages={data.pages} />
-              </>
-            ) : (
-              <ClientChannelsView items={data.items} />
-            )}
+            <div className="pt-4">
+              <Link href="/live" className="inline-block rounded-2xl bg-brand-600 px-6 py-3 font-semibold text-white hover:bg-brand-500">
+                📺 Voir la TV en direct (Favoris & Chaînes)
+              </Link>
+            </div>
           </section>
         )}
       </main>

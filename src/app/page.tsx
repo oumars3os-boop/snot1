@@ -7,6 +7,7 @@ import CatalogFilters from "@/components/CatalogFilters";
 import Pagination from "@/components/Pagination";
 import ErrorBox from "@/components/ErrorBox";
 import ClientChannelsView from "@/components/ClientChannelsView";
+import ClientHomeDashboard from "@/components/ClientHomeDashboard";
 
 export const dynamic = "force-dynamic";
 
@@ -27,8 +28,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<SP>
   return (
     <>
       <Header user={user} />
-      <main className="mx-auto max-w-6xl px-4 py-6">
+      <main className="mx-auto max-w-6xl px-4 py-6 space-y-6">
         {error && <ErrorBox title="Impossible de charger le catalogue" message={error} />}
+
+        {!isAdmin && <ClientHomeDashboard />}
 
         {isAdmin && (
           <section className="mb-8">

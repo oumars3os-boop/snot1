@@ -1,0 +1,19 @@
+{
+  "name": "snotv-android-app",
+  "version": "1.0.0",
+  "description": "Application Android Native Capacitor pour SNOTV",
+  "private": true,
+  "scripts": {
+    "init-cap": "cap init SNOTV com.snotv.app --web-dir www",
+    "add-android": "cap add android",
+    "sync": "cap sync android",
+    "open-android": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.0.0",
+    "@capacitor/core": "^6.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.0.0"
+  }
+}

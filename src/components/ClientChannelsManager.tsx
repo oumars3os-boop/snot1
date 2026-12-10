@@ -1,19 +1,40 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import Link from "next/link";
 import { formatPhone } from "@/lib/phone";
+import VideoPlayer from "./VideoPlayer";
 
-interface ChannelRow { id: string; name: string; logo: string | null; group: string | null; url: string; allowed: boolean; }
+interface ChannelRow {
+  id: string;
+  name: string;
+  logo: string | null;
+  group: string | null;
+  url: string;
+  allowed: boolean;
+}
 
-// Sélection des chaînes autorisées pour un client (cases à cocher, recherche, filtre par groupe).
+type ChannelStatus = "loading" | "online" | "offline";
+const ITEMS_PER_PAGE = 12; // 3 colonnes x 4 lignes (ou 2 sur mobile)
+
 export default function ClientChannelsManager({ clientId, clientPhone }: { clientId: number; clientPhone: string }) {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [maxChannels, setMaxChannels] = useState<number>(20000);
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "online" | "offline">("all");
+  const [activeTab, setActiveTab] = useState<"all" | "selected">("all");
+  const [currentPage, setCurrentPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
-  const [shown, setShown] = useState(200);
+
+  // Status et tickets proxy par URL de chaîne (mémorisés)
+  const [statuses, setStatuses] = useState<Record<string, ChannelStatus>>({});
+  const [testTrigger, setTestTrigger] = useState(0); // Permet de forcer un "Tout retester"
+
+  // Modal plein écran pour zoomer/activer le son d'une chaîne
+  const [modalUrl, setModalUrl] = useState<string | null>(null);
+  const [modalTitle, setModalTitle] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -21,6 +42,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
       if (res.ok) {
         const data = await res.json();
         setChannels(data.channels);
+        setMaxChannels(data.maxChannels ?? 20000);
         setSelected(new Set(data.channels.filter((c: ChannelRow) => c.allowed).map((c: ChannelRow) => c.url)));
       }
     })();
@@ -30,76 +52,443 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
     () => [...new Set(channels.map((c) => c.group).filter((g): g is string => Boolean(g)))].sort(),
     [channels]
   );
-  const visible = channels.filter((c) =>
-    (!group || c.group === group) &&
-    (!search || c.name.toLowerCase().includes(search.toLowerCase()))
-  );
 
-  useEffect(() => { setShown(200); }, [search, group]);
+  // Filtrage selon l'onglet (Toutes vs Sélectionnées)
+  const tabFiltered = useMemo(() => {
+    if (activeTab === "selected") {
+      return channels.filter((c) => selected.has(c.url));
+    }
+    return channels;
+  }, [channels, activeTab, selected]);
+
+  // Filtrage par recherche, groupe et statut
+  const visible = useMemo(() => {
+    return tabFiltered.filter((c) => {
+      const matchGroup = !group || c.group === group;
+      const matchSearch = !search || c.name.toLowerCase().includes(search.toLowerCase());
+      const st = statuses[c.url] || "loading";
+      const matchStatus =
+        statusFilter === "all" ? true :
+        statusFilter === "online" ? st === "online" :
+        statusFilter === "offline" ? st === "offline" : true;
+      return matchGroup && matchSearch && matchStatus;
+    });
+  }, [tabFiltered, group, search, statusFilter, statuses]);
+
+  // Réinitialiser la page à 1 lors du changement de filtre ou d'onglet
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, group, statusFilter, activeTab]);
+
+  // Pagination par 12 éléments
+  const totalPages = Math.max(1, Math.ceil(visible.length / ITEMS_PER_PAGE));
+  const paginatedChannels = useMemo(() => {
+    const start = (currentPage - 1) * ITEMS_PER_PAGE;
+    return visible.slice(start, start + ITEMS_PER_PAGE);
+  }, [visible, currentPage]);
 
   function toggle(url: string) {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(url)) next.delete(url); else next.add(url);
+      if (next.has(url)) {
+        next.delete(url);
+      } else {
+        if (next.size >= maxChannels) {
+          alert(`Quota maximum atteint (${maxChannels} chaînes).`);
+          return prev;
+        }
+        next.add(url);
+      }
       return next;
     });
   }
-  function toggleAll(v: boolean) {
-    setSelected(v ? new Set(visible.map((c) => c.url)) : new Set());
+
+  function selectAllOnlineOnPage() {
+    const onlineUrls = paginatedChannels.filter((c) => statuses[c.url] === "online").map((c) => c.url);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const u of onlineUrls) {
+        if (next.size < maxChannels) next.add(u);
+      }
+      return next;
+    });
   }
+
+  function removeOfflineOnPage() {
+    const offlineUrls = paginatedChannels.filter((c) => statuses[c.url] === "offline").map((c) => c.url);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const u of offlineUrls) {
+        next.delete(u);
+      }
+      return next;
+    });
+  }
+
+  function retestAllOnPage() {
+    setStatuses((prev) => {
+      const next = { ...prev };
+      for (const c of paginatedChannels) {
+        delete next[c.url];
+      }
+      return next;
+    });
+    setTestTrigger((n) => n + 1);
+  }
+
   async function save() {
-    setBusy(true); setSaved(null);
+    setBusy(true);
+    setSaved(null);
     const res = await fetch(`/api/clients/${clientId}/channels`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ urls: [...selected] }),
     });
     setBusy(false);
-    if (res.ok) setSaved("Sélection enregistrée.");
-    else setSaved("Erreur lors de l'enregistrement.");
+    if (res.ok) setSaved("Sélection enregistrée avec succès.");
+    else {
+      const data = await res.json().catch(() => ({}));
+      setSaved(data.error ?? "Erreur lors de l'enregistrement.");
+    }
   }
 
   const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-brand-500";
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Chaînes de {formatPhone(clientPhone)}</h1>
-          <p className="text-sm text-zinc-400">{selected.size} chaîne(s) sélectionnée(s) — le client ne verra que celles-ci.</p>
+          <h1 className="text-2xl font-bold">Aperçu & Sélection — {formatPhone(clientPhone)}</h1>
+          <p className="text-sm text-zinc-400">
+            <span className={selected.size > maxChannels ? "text-red-400 font-bold" : "text-emerald-400 font-bold"}>
+              {selected.size} sélectionnée(s)
+            </span>{" "}
+            / Quota maximum : {maxChannels} chaînes
+          </p>
         </div>
         <Link href="/clients" className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-900">← Clients</Link>
       </div>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <input className={input} placeholder="Rechercher une chaîne…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select className={input} value={group} onChange={(e) => setGroup(e.target.value)}>
-          <option value="">Tous les groupes</option>
-          {groups.map((g) => <option key={g} value={g}>{g}</option>)}
-        </select>
-        <div className="flex gap-2">
-          <button onClick={() => toggleAll(true)} className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-900">Tout cocher</button>
-          <button onClick={() => toggleAll(false)} className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-900">Tout décocher</button>
+
+      {/* Onglets (Tab 1 : Toutes / Tab 2 : Sélectionnées) */}
+      <div className="flex border-b border-zinc-800">
+        <button
+          onClick={() => setActiveTab("all")}
+          className={
+            "px-6 py-3 text-sm font-bold border-b-2 transition " +
+            (activeTab === "all" ? "border-brand-500 text-brand-400 bg-zinc-900/40" : "border-transparent text-zinc-400 hover:text-zinc-200")
+          }
+        >
+          📺 Mes chaînes TV ({channels.length})
+        </button>
+        <button
+          onClick={() => setActiveTab("selected")}
+          className={
+            "px-6 py-3 text-sm font-bold border-b-2 transition " +
+            (activeTab === "selected" ? "border-brand-500 text-brand-400 bg-zinc-900/40" : "border-transparent text-zinc-400 hover:text-zinc-200")
+          }
+        >
+          ⭐ Chaînes sélectionnées ({selected.size})
+        </button>
+      </div>
+
+      {/* Filtres & Actions en masse */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4 shadow-xl">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input className={input} placeholder="Rechercher une chaîne…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <select className={input} value={group} onChange={(e) => setGroup(e.target.value)}>
+            <option value="">Tous les groupes</option>
+            {groups.map((g) => <option key={g} value={g}>{g}</option>)}
+          </select>
+          <select className={input} value={statusFilter} onChange={(e: any) => setStatusFilter(e.target.value)}>
+            <option value="all">Statut : Tous</option>
+            <option value="online">Statut : En ligne 🟢</option>
+            <option value="offline">Statut : Hors service 🔴</option>
+          </select>
+        </div>
+        <div className="flex flex-wrap gap-2 pt-2 border-t border-zinc-800 items-center justify-between">
+          <div className="flex flex-wrap gap-2">
+            <button onClick={selectAllOnlineOnPage} className="rounded-lg bg-emerald-600/20 border border-emerald-500/50 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-600/30">
+              ✅ Sélectionner les en ligne de cette page
+            </button>
+            <button onClick={removeOfflineOnPage} className="rounded-lg bg-red-600/20 border border-red-500/50 px-3 py-1.5 text-xs font-bold text-red-300 hover:bg-red-600/30">
+              ❌ Retirer les hors service de cette page
+            </button>
+          </div>
+          <button onClick={retestAllOnPage} className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-bold text-zinc-300 hover:bg-zinc-900">
+            🔄 Tout retester (Page)
+          </button>
         </div>
       </div>
-      <div className="max-h-[50vh] space-y-1 overflow-y-auto rounded-xl border border-zinc-800 p-2">
-        {visible.slice(0, shown).map((c) => (
-          <label key={c.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 hover:bg-zinc-900">
-            <input type="checkbox" checked={selected.has(c.url)} onChange={() => toggle(c.url)} className="h-4 w-4 accent-brand-500" />
-            <span className="min-w-0 flex-1 truncate text-sm">{c.name}</span>
-            {c.group && <span className="truncate text-xs text-zinc-500">{c.group}</span>}
-          </label>
+
+      {/* Grille paginée : exactement 12 carreaux visibles */}
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 p-2 rounded-xl border border-zinc-800 bg-black/40 min-h-[480px]">
+        {paginatedChannels.map((channel) => (
+          <ChannelPreviewTile
+            key={`${channel.id}-${testTrigger}`}
+            channel={channel}
+            isSelected={selected.has(channel.url)}
+            onToggle={() => toggle(channel.url)}
+            onExpand={(ticketUrl) => {
+              setModalTitle(channel.name);
+              setModalUrl(ticketUrl);
+            }}
+            onStatusChange={(st) => {
+              setStatuses((prev) => ({ ...prev, [channel.url]: st }));
+            }}
+          />
         ))}
-        {visible.length === 0 && <p className="p-3 text-sm text-zinc-500">Aucune chaîne.</p>}
-        {visible.length > shown && (
-          <button onClick={() => setShown((n) => n + 300)} className="w-full rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-900">
-            Afficher plus ({visible.length - shown} restantes)
-          </button>
+        {paginatedChannels.length === 0 && (
+          <p className="col-span-full py-20 text-center text-sm text-zinc-500">Aucune chaîne sur cette page.</p>
         )}
       </div>
-      <div className="flex items-center gap-3">
-        <button disabled={busy} onClick={save} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
-          {busy ? "…" : "Enregistrer"}
+
+      {/* Pagination par 12 */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+          <button
+            disabled={currentPage <= 1}
+            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            className="rounded-lg border border-zinc-700 bg-zinc-950 px-4 py-2 text-sm font-semibold text-zinc-300 hover:bg-zinc-900 disabled:opacity-40"
+          >
+            ← Précédent
+          </button>
+          <span className="text-sm font-semibold text-zinc-300">
+            Page {currentPage} sur {totalPages} ({visible.length} chaînes au total)
+          </span>
+          <button
+            disabled={currentPage >= totalPages}
+            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            className="rounded-lg border border-zinc-700 bg-zinc-950 px-4 py-2 text-sm font-semibold text-zinc-300 hover:bg-zinc-900 disabled:opacity-40"
+          >
+            Suivant →
+          </button>
+        </div>
+      )}
+
+      {/* Bouton Enregistrer */}
+      <div className="flex items-center gap-3 pt-4">
+        <button disabled={busy} onClick={save} className="rounded-lg bg-brand-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50 shadow-lg">
+          {busy ? "Enregistrement…" : "Enregistrer la sélection"}
         </button>
-        {saved && <span className="text-sm text-zinc-400">{saved}</span>}
+        {saved && <span className="text-sm font-semibold text-emerald-400">{saved}</span>}
+      </div>
+
+      {/* Modal Plein Écran pour zoomer et écouter le son */}
+      {modalUrl && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 p-4">
+          <div className="relative w-full max-w-4xl aspect-video bg-black rounded-2xl overflow-hidden border border-zinc-800 shadow-2xl">
+            <VideoPlayer url={modalUrl} hls />
+            <button
+              onClick={() => setModalUrl(null)}
+              className="absolute top-4 right-4 rounded-full bg-zinc-900/80 border border-zinc-700 px-4 py-2 text-sm font-bold text-white hover:bg-zinc-800"
+            >
+              ✕ Fermer
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Carreaux de prévisualisation individuelle avec hls.js (Détruit à la fermeture / changement de page) */
+function ChannelPreviewTile({
+  channel,
+  isSelected,
+  onToggle,
+  onExpand,
+  onStatusChange,
+}: {
+  channel: ChannelRow;
+  isSelected: boolean;
+  onToggle: () => void;
+  onExpand: (ticketUrl: string) => void;
+  onStatusChange: (st: ChannelStatus) => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [status, setStatus] = useState<ChannelStatus>("loading");
+  const [ticketUrl, setTicketUrl] = useState<string | null>(null);
+  const hlsRef = useRef<any>(null);
+  const timeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Charger le ticket proxy sécurisé admin dès le montage du carreau
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/admin/stream-proxy?url=${encodeURIComponent(channel.url)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled && data.ticket) {
+            setTicketUrl(data.ticket);
+          }
+        } else {
+          if (!cancelled) {
+            setStatus("offline");
+            onStatusChange("offline");
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setStatus("offline");
+          onStatusChange("offline");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [channel.url]);
+
+  // Initialiser hls.js sur le carreau
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !ticketUrl) return;
+
+    let cancelled = false;
+    setStatus("loading");
+    onStatusChange("loading");
+
+    // Timeout de 10 secondes pour détecter "Hors service"
+    timeoutRef.current = setTimeout(() => {
+      if (!cancelled && status === "loading") {
+        setStatus("offline");
+        onStatusChange("offline");
+      }
+    }, 10000);
+
+    const isM3u8 = ticketUrl.toLowerCase().includes(".m3u8");
+
+    if (isM3u8) {
+      import("hls.js").then(({ default: Hls }) => {
+        if (cancelled) return;
+        if (Hls.isSupported()) {
+          const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+          hlsRef.current = hls;
+          hls.loadSource(ticketUrl);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (cancelled) return;
+            video.play().then(() => {
+              if (timeoutRef.current) clearTimeout(timeoutRef.current);
+              setStatus("online");
+              onStatusChange("online");
+            }).catch(() => {});
+          });
+          hls.on(Hls.Events.ERROR, (_e, data) => {
+            if (data?.fatal) {
+              if (timeoutRef.current) clearTimeout(timeoutRef.current);
+              setStatus("offline");
+              onStatusChange("offline");
+            }
+          });
+        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.src = ticketUrl;
+          video.addEventListener("loadedmetadata", () => {
+            if (cancelled) return;
+            video.play().then(() => {
+              if (timeoutRef.current) clearTimeout(timeoutRef.current);
+              setStatus("online");
+              onStatusChange("online");
+            }).catch(() => {});
+          });
+        }
+      });
+    } else {
+      video.src = ticketUrl;
+      video.onloadeddata = () => {
+        if (cancelled) return;
+        video.play().then(() => {
+          if (timeoutRef.current) clearTimeout(timeoutRef.current);
+          setStatus("online");
+          onStatusChange("online");
+        }).catch(() => {});
+      };
+    }
+
+    return () => {
+      cancelled = true;
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      hlsRef.current?.destroy();
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [ticketUrl]);
+
+  return (
+    <div
+      className={
+        "relative flex flex-col rounded-xl border bg-zinc-900 overflow-hidden shadow-md transition " +
+        (isSelected ? "border-brand-500 ring-2 ring-brand-500/50 bg-brand-950/20" : "border-zinc-800 hover:border-zinc-700")
+      }
+    >
+      {/* En-tête : Checkbox & Badge de Statut */}
+      <div className="absolute top-2 left-2 right-2 z-10 flex items-center justify-between">
+        <input
+          type="checkbox"
+          checked={isSelected}
+          onChange={onToggle}
+          className="h-5 w-5 accent-brand-500 cursor-pointer shadow"
+        />
+        <span
+          className={
+            "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow " +
+            (status === "online" ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/50" :
+             status === "offline" ? "bg-red-500/20 text-red-300 border border-red-500/50" :
+             "bg-zinc-700/50 text-zinc-300 border border-zinc-600 animate-pulse")
+          }
+        >
+          {status === "online" ? "En ligne" : status === "offline" ? "Hors service" : "Chargement..."}
+        </span>
+      </div>
+
+      {/* Miniature Vidéo Muette (Autoplay) */}
+      <div
+        className="relative w-full aspect-video bg-black cursor-pointer group"
+        onClick={() => ticketUrl && onExpand(ticketUrl)}
+        title="Cliquer pour agrandir avec le son"
+      >
+        <video
+          ref={videoRef}
+          muted
+          autoPlay
+          playsInline
+          {...({ "webkit-playsinline": "true" } as Record<string, string>)}
+          className="w-full h-full object-cover pointer-events-none"
+        />
+        <div className="absolute inset-0 bg-black/20 group-hover:bg-transparent transition flex items-center justify-center opacity-0 group-hover:opacity-100">
+          <span className="rounded-lg bg-black/70 px-2 py-1 text-[11px] font-bold text-white">🔍 Agrandir</span>
+        </div>
+      </div>
+
+      {/* Nom & Groupe de la chaîne */}
+      <div className="p-2 flex flex-col justify-between flex-1 gap-1">
+        <span className="text-xs font-bold text-white truncate" title={channel.name}>{channel.name}</span>
+        <div className="flex items-center justify-between text-[10px] text-zinc-400">
+          <span className="truncate">{channel.group || "Général"}</span>
+          <div className="flex gap-2">
+            <button
+              onClick={() => {
+                if (ticketUrl) {
+                  import("@/lib/vlc").then(({ openInVlc }) => openInVlc(ticketUrl, channel.name));
+                }
+              }}
+              className="text-orange-400 hover:underline"
+              title="Tester ce flux dans VLC"
+            >
+              📙 VLC
+            </button>
+            <button
+              onClick={() => {
+                setTicketUrl(null);
+              }}
+              className="text-brand-400 hover:underline"
+            >
+              Retester
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

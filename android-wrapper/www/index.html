@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SNOTV</title>
+  <style>
+    body {
+      background-color: #09090b;
+      color: #ffffff;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+      text-align: center;
+      padding: 20px;
+    }
+    .card {
+      background: #18181b;
+      border: 1px solid #27272a;
+      padding: 30px;
+      border-radius: 16px;
+      max-width: 400px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+    }
+    h1 { color: #f43f5e; font-size: 20px; margin-bottom: 10px; }
+    p { color: #a1a1aa; font-size: 14px; line-height: 1.5; margin-bottom: 20px; }
+    button {
+      background: #e11d48;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 8px;
+      font-weight: bold;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    button:focus, button:hover {
+      background: #be123c;
+      outline: 3px solid #f43f5e;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>⚠️ Serveur Indisponible</h1>
+    <p>Impossible de se connecter au serveur SNOTV. Vérifiez votre connexion Internet ou réessayez dans quelques instants.</p>
+    <button onclick="window.location.reload()" autofocus>🔄 Réessayer la connexion</button>
+  </div>
+</body>
+</html>

@@ -116,7 +116,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
               (tab === "all" ? "bg-brand-600 text-white shadow-lg scale-105" : "border border-zinc-800 bg-zinc-950 text-zinc-400 hover:bg-zinc-900")
             }
           >
-            📺 Toutes les chaînes ({items.length})
+            📺 Mes chaînes TV ({items.length})
           </button>
         </div>
 
@@ -149,12 +149,12 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
 
           {favoriteChannels.length === 0 ? (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-10 text-center space-y-4">
-              <p className="text-base text-zinc-400">Vous n'avez pas encore de chaînes favorites.</p>
+              <p className="text-base text-zinc-400">Aucun favori. Maintenez une chaîne 1 seconde pour l'ajouter.</p>
               <button
                 onClick={() => selectTab("all")}
                 className="rounded-xl bg-brand-600 px-6 py-3 text-sm font-semibold text-white hover:bg-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500"
               >
-                Parcourir toutes les chaînes et cliquer sur ⭐
+                Parcourir mes chaînes et maintenir ⭐ 1s
               </button>
             </div>
           ) : (
@@ -169,17 +169,17 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
         </section>
       )}
 
-      {/* Vue Toutes les chaînes (Aucun décompte activé) */}
+      {/* Vue Mes chaînes (Aucun décompte activé) */}
       {tab === "all" && (
         <section className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h2 className="text-xl font-bold text-white">Toutes les chaînes en direct</h2>
+            <h2 className="text-xl font-bold text-white">Mes chaînes assignées</h2>
             <p className="text-xs sm:text-sm text-zinc-400">Cochez l'étoile ⭐ pour ajouter à vos favoris en temps réel</p>
           </div>
 
           {items.length === 0 ? (
-            <p className="rounded-xl border border-zinc-800 bg-zinc-900 p-8 text-base text-zinc-400">
-              Aucune chaîne disponible.
+            <p className="rounded-xl border border-zinc-800 bg-zinc-900 p-8 text-base text-zinc-400 text-center">
+              Aucune chaîne n'est disponible pour le moment. Contactez votre administrateur.
             </p>
           ) : (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">

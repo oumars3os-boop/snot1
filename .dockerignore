@@ -1,0 +1,15 @@
+.git
+.github
+.idea
+.next
+node_modules
+android
+android-native-app
+android-wrapper
+coverage
+dist
+local.db
+*.log
+.env
+.env.*
+!.env.example

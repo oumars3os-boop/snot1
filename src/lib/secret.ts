@@ -7,5 +7,9 @@ export function authSecret(): Uint8Array {
     }
     return new TextEncoder().encode("dev-secret-change-me");
   }
-  return new TextEncoder().encode(s);
+  const secret = new TextEncoder().encode(s);
+  if (secret.byteLength < 32) {
+    throw new Error("AUTH_SECRET doit contenir au moins 32 octets aléatoires. Générez-en un avec `openssl rand -base64 32`.");
+  }
+  return secret;
 }

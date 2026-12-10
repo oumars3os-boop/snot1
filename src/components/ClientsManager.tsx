@@ -225,9 +225,9 @@ export default function ClientsManager() {
                   </button>
                   <Link
                     href={`/clients/${c.id}`}
-                    className={`rounded-lg border px-3 py-1.5 text-xs hover:bg-zinc-800 ${c.channelCount === 0 ? "border-amber-700 text-amber-400" : "border-zinc-700 text-zinc-300"}`}
+                    className={`rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-blue-500 shadow-md transition flex items-center gap-1.5 ${c.channelCount === 0 ? "ring-2 ring-blue-400/50" : ""}`}
                   >
-                    Chaînes ({c.channelCount})
+                    📺 Sélection chaînes ({c.channelCount})
                   </Link>
                   <button onClick={() => extend(c.id)} className="rounded-lg border border-brand-700 px-3 py-1.5 text-xs text-brand-300 hover:bg-zinc-800">Abonnement</button>
                   <button onClick={() => setTest24h(c.id)} className="rounded-lg border border-cyan-700 px-3 py-1.5 text-xs text-cyan-300 hover:bg-zinc-800">Test 24h</button>

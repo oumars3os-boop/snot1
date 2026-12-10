@@ -7,28 +7,32 @@ import { buildEpisodeUrl, buildMovieUrl, fetchSeriesInfo, type SeriesDetail, typ
 
 export type { Channel } from "./channels";
 export const PAGE_SIZE = 48;
+export const DEFAULT_CHANNEL_LIMIT = 20000;
 
 type U = { id: number; role: string } | null | undefined;
 export interface PageResult<T> { items: T[]; total: number; page: number; pages: number; groups: string[]; }
 export interface ChannelLite { id: string; name: string; logo?: string; group?: string; }
 export interface VodLite { id: string; title: string; logo?: string; group?: string; year?: string; }
-export interface PageOpts { q?: string; group?: string; page?: number; }
+export interface PageOpts { q?: string; group?: string; page?: number; limit?: number; }
 
-const pageOf = (o: PageOpts, total: number) => {
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+const pageOf = (o: PageOpts, total: number, defaultLimit = PAGE_SIZE) => {
+  const limit = o.limit && o.limit > 0 ? o.limit : defaultLimit;
+  const pages = Math.max(1, Math.ceil(total / limit));
   return { page: Math.min(Math.max(1, Math.floor(o.page || 1)), pages), pages };
 };
-const clientId = (u: U) => (u && u.role !== "admin" ? u.id : null);
+// Catalogue individuel pour tous les utilisateurs (clients ET administrateurs).
+const clientId = (u: U) => (u ? u.id : null);
 
 /** Chaînes visibles (recherche, groupe, pagination faits en base : rapide même avec 20 000 chaînes). */
 export async function pageChannels(user: U, o: PageOpts): Promise<PageResult<ChannelLite>> {
   const cid = clientId(user);
   const q = (o.q ?? "").trim();
   const group = (o.group ?? "").trim();
-  const first = await queryChannelsPage({ clientId: cid, q, group, limit: PAGE_SIZE, offset: 0 });
-  const { page, pages } = pageOf(o, first.total);
+  const limit = o.limit && o.limit > 0 ? o.limit : DEFAULT_CHANNEL_LIMIT;
+  const first = await queryChannelsPage({ clientId: cid, q, group, limit, offset: 0 });
+  const { page, pages } = pageOf(o, first.total, limit);
   const [res, groups] = await Promise.all([
-    page === 1 ? Promise.resolve(first) : queryChannelsPage({ clientId: cid, q, group, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }),
+    page === 1 ? Promise.resolve(first) : queryChannelsPage({ clientId: cid, q, group, limit, offset: (page - 1) * limit }),
     listChannelGroups(cid),
   ]);
   return { items: res.items, total: first.total, page, pages, groups };

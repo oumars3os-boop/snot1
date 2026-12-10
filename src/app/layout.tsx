@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import SessionChecker from "@/components/SessionChecker";
+import BuildVersionChecker from "@/components/BuildVersionChecker";
+import RealtimeSubscriber from "@/components/RealtimeSubscriber";
 
 export const metadata: Metadata = {
   title: "SNOT",
@@ -9,7 +12,12 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="fr">
-      <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased">{children}</body>
+      <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased">
+        <SessionChecker />
+        <RealtimeSubscriber />
+        <BuildVersionChecker />
+        {children}
+      </body>
     </html>
   );
 }

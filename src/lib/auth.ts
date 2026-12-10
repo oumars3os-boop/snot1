@@ -5,8 +5,15 @@ import { cookies } from "next/headers";
 import { authSecret } from "./secret";
 import { getActiveSessionUser } from "./db";
 
+import { createHash } from "crypto";
 import { COOKIE_NAME } from "./constants";
 export { COOKIE_NAME };
+
+/** Anonymise une adresse IP en la hachant avec du sel (SHA-256) pour respecter le RGPD */
+export function anonymizeIp(ip: string | null | undefined): string {
+  if (!ip) return "0.0.0.0";
+  return createHash("sha256").update(`${ip}-snot-salt-secure`).digest("hex").substring(0, 16);
+}
 
 export async function hashPassword(p: string): Promise<string> {
   return bcrypt.hash(p, 10);
@@ -35,6 +42,10 @@ export const getCurrentUser = cache(async (): Promise<AuthedUser | null> => {
     if (!id || !jti) return null;
     const user = await getActiveSessionUser(jti, id); // session connue ET non révoquée (1 seule requête)
     if (!user) return null;
+    if (user.role === "client" && user.expires_at) {
+      const expiry = new Date(user.expires_at).getTime();
+      if (!Number.isFinite(expiry) || expiry <= Date.now()) return null;
+    }
     return { id: user.id, phone: user.phone, role: user.role, jti };
   } catch {
     return null;

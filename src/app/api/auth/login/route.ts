@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getUserByPhone } from "@/lib/db";
+import { getUserByPhone, getUserByMac } from "@/lib/db";
 import { verifyPassword, signSessionToken, setSessionCookie, isHttps } from "@/lib/auth";
 import { openSession } from "@/lib/session";
 import { normalizePhone } from "@/lib/phone";
@@ -9,11 +9,15 @@ import { getHostMode, readHostEnv, roleAllowedOnHost } from "@/lib/hosts";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const phone = normalizePhone(String(body.phone ?? ""));
+    const identifier = String(body.mac ?? body.phone ?? "").trim();
     const password = String(body.password ?? "");
-    if (!phone || !password) return NextResponse.json({ error: "Numéro de téléphone et mot de passe requis." }, { status: 400 });
+    if (!identifier || !password) return NextResponse.json({ error: "Adresse MAC (ou téléphone) et mot de passe requis." }, { status: 400 });
 
-    const user = await getUserByPhone(phone);
+    let user = await getUserByMac(identifier);
+    if (!user) {
+      const phone = normalizePhone(identifier);
+      if (phone) user = await getUserByPhone(phone);
+    }
     if (!user || !(await verifyPassword(password, user.password_hash))) {
       return NextResponse.json({ error: "Identifiants incorrects." }, { status: 401 });
     }

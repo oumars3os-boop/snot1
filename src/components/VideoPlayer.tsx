@@ -33,6 +33,8 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     let cancelled = false;
     let netRetries = 0;
     let mediaRetries = 0;
+    let stopNativePlayer: (() => Promise<void>) | null = null;
+    let removeNativeListener: (() => Promise<void>) | null = null;
     let watchdogInterval: NodeJS.Timeout | null = null;
     let refreshInterval: NodeJS.Timeout | null = null;
     let reloadTimeout: NodeJS.Timeout | null = null;
@@ -75,8 +77,27 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     }, 5000);
 
     const initPlayer = async () => {
+      const { Capacitor } = await import("@capacitor/core");
+      if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
+        if (reloadTimeout) {
+          clearTimeout(reloadTimeout);
+          reloadTimeout = null;
+        }
+        const { VlcPlayer } = await import("@/lib/vlcNative");
+        const listener = await VlcPlayer.addListener("closed", () => setLoading(false));
+        removeNativeListener = () => listener.remove();
+        stopNativePlayer = () => VlcPlayer.stop();
+        if (cancelled) {
+          await removeNativeListener();
+          return;
+        }
+        await VlcPlayer.play({ url: new URL(url, window.location.origin).toString() });
+        setLoading(false);
+        return;
+      }
+
       const isM3u8 = url.toLowerCase().includes(".m3u8");
-      if (!isHls || !isM3u8) {
+      if (!isM3u8) {
         video.src = url;
         forcePlayWithSound();
         return;
@@ -86,8 +107,13 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       if (cancelled) return;
 
       if (!Hls.isSupported()) {
-        video.src = url;
-        forcePlayWithSound();
+        if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.src = url;
+          forcePlayWithSound();
+        } else {
+          setError("Ce navigateur ne prend pas en charge la lecture HLS.");
+          setLoading(false);
+        }
         return;
       }
 
@@ -106,9 +132,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         levelLoadingMaxRetry: 10,
         fragLoadingTimeOut: 12000,
         fragLoadingMaxRetry: 10,
-        xhrSetup: function (xhr) {
-          xhr.setRequestHeader("X-Requested-With", "com.canalplus.androidtv");
-        },
       });
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -122,10 +145,22 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
 
       hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
         if (!data?.fatal) return;
-        try {
-          hls.recoverMediaError();
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 2) {
+          netRetries++;
           hls.startLoad();
-        } catch {}
+          return;
+        }
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+          mediaRetries++;
+          hls.recoverMediaError();
+          return;
+        }
+        setError(
+          data.type === Hls.ErrorTypes.NETWORK_ERROR
+            ? "Le flux HLS est inaccessible. Vérifiez la source et l'autorisation du fournisseur."
+            : `Le flux ne peut pas être décodé (${String(data.details ?? "erreur inconnue")}).`
+        );
+        setLoading(false);
       });
 
       hls.loadSource(url);
@@ -167,17 +202,30 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       }, 1000);
     };
 
-    initPlayer();
+    void initPlayer().catch((cause: unknown) => {
+      if (cancelled) return;
+      setError(cause instanceof Error ? cause.message : "Impossible de démarrer la lecture.");
+      setLoading(false);
+    });
 
     const handlePlaying = () => setLoading(false);
+    const handleMediaError = () => {
+      if (!video.error) return;
+      setError(`Le navigateur ne peut pas lire ce format vidéo (code ${video.error.code}).`);
+      setLoading(false);
+    };
     video.addEventListener("playing", handlePlaying);
+    video.addEventListener("error", handleMediaError);
 
     return () => {
       cancelled = true;
+      if (removeNativeListener) void removeNativeListener();
+      if (stopNativePlayer) void stopNativePlayer();
       if (watchdogInterval) clearInterval(watchdogInterval);
       if (refreshInterval) clearInterval(refreshInterval);
       if (reloadTimeout) clearTimeout(reloadTimeout);
       video.removeEventListener("playing", handlePlaying);
+      video.removeEventListener("error", handleMediaError);
       video.removeEventListener("encrypted", handleEncrypted);
       hls?.destroy();
       video.pause();
@@ -194,8 +242,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         controls={false}
         autoPlay
         playsInline
-        // @ts-ignore
-        webkit-playsinline="true"
+        {...({ "webkit-playsinline": "true" } as Record<string, string>)}
         poster={poster}
         preload="auto"
         onPlay={(e) => {

@@ -1,0 +1,25 @@
+{
+  "appId": "com.snotv.app",
+  "appName": "SNOTV",
+  "webDir": "public",
+  "server": {
+    "url": "http://135.126.194.109:3000",
+    "cleartext": true,
+    "allowNavigation": [
+      "135.126.194.109",
+      "*.snot.tv"
+    ]
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 2000,
+      "backgroundColor": "#000000",
+      "showSpinner": false
+    }
+  }
+}

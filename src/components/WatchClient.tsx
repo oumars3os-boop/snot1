@@ -6,9 +6,11 @@ import VideoPlayer from "./VideoPlayer";
 import type { ChannelLite } from "@/lib/catalog";
 import SmartImg from "./SmartImg";
 import { imgSrc } from "@/lib/stream";
+import { openInVlc } from "@/lib/vlc";
+import { parseTvKeyEvent, playInNativeBridgeIfAvailable } from "@/lib/tvRemote";
 
 export default function WatchClient({
-  url, kind, ext, prevId, nextId, backHref,
+  url, title, kind, ext, prevId, nextId, backHref,
 }: {
   url: string; title: string; kind: string; ext?: string; prevId: string | null; nextId: string | null; backHref: string;
 }) {
@@ -97,8 +99,10 @@ export default function WatchClient({
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      const digit = extractDigit(e);
-      if (digit !== null) {
+      const action = parseTvKeyEvent(e);
+
+      if (action.startsWith("NUM_")) {
+        const digit = action.replace("NUM_", "");
         setNumBuffer((prev) => {
           const next = prev + digit;
           if (/^[0-9]+$/.test(next)) {
@@ -111,35 +115,7 @@ export default function WatchClient({
         return;
       }
 
-      if (e.key === "Backspace" || e.key === "Delete") {
-        setNumBuffer((prev) => {
-          if (prev.length <= 1) {
-            setOsdMsg(null);
-            if (timerRef.current) clearTimeout(timerRef.current);
-            return "";
-          }
-          const next = prev.slice(0, -1);
-          if (/^[0-9]+$/.test(next)) {
-            setOsdMsg(`📺 Saisie chaîne : #${next}`);
-            if (timerRef.current) clearTimeout(timerRef.current);
-            timerRef.current = setTimeout(() => commitNumericInput(next), 1800);
-          }
-          return next;
-        });
-        return;
-      }
-
-      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
-        if (!showOverlay) {
-          setShowOverlay(true);
-          resetOverlayTimeout();
-        } else {
-          resetOverlayTimeout();
-        }
-      }
-
-      // Touche Retour de la télécommande physique / Echap
-      if (["Escape", "GoBack"].includes(e.key)) {
+      if (action === "BACK") {
         if (showOverlay) {
           e.preventDefault();
           setShowOverlay(false);
@@ -147,15 +123,43 @@ export default function WatchClient({
           handleBack();
           router.push(backHref);
         }
+        return;
       }
 
-      if (e.key === "PageUp" || e.key === "ChannelUp") {
-        e.preventDefault();
-        go(nextId);
+      if (action === "CH_UP" || action === "UP") {
+        if (!showOverlay) {
+          e.preventDefault();
+          go(nextId);
+        } else {
+          resetOverlayTimeout();
+        }
+        return;
       }
-      if (e.key === "PageDown" || e.key === "ChannelDown") {
-        e.preventDefault();
-        go(prevId);
+
+      if (action === "CH_DOWN" || action === "DOWN") {
+        if (!showOverlay) {
+          e.preventDefault();
+          go(prevId);
+        } else {
+          resetOverlayTimeout();
+        }
+        return;
+      }
+
+      if (action === "LEFT" || action === "RIGHT") {
+        if (!showOverlay) {
+          setShowOverlay(true);
+          resetOverlayTimeout();
+        } else {
+          resetOverlayTimeout();
+        }
+        return;
+      }
+
+      if (action === "INFO") {
+        setOsdMsg(`📺 ${title}`);
+        setTimeout(() => setOsdMsg(null), 4000);
+        return;
       }
     }
 
@@ -181,6 +185,35 @@ export default function WatchClient({
       <div className="absolute inset-0 h-full w-full">
         <VideoPlayer url={url} hls={kind === "live"} ext={ext} />
       </div>
+
+      {/* Bouton rapide d'ouverture VLC */}
+      <button
+        onClick={async () => {
+          try {
+            const pathname = window.location.pathname;
+            const m = pathname.match(/\/watch\/(.+)/);
+            if (m && m[1]) {
+              const watchId = decodeURIComponent(m[1]);
+              const res = await fetch("/api/client/vlc-token");
+              if (res.ok) {
+                const data = await res.json();
+                const host = window.location.host;
+                const protocol = window.location.protocol;
+                const vlcStreamUrl = `${protocol}//${host}/api/vlc/stream?token=${data.token}&id=${encodeURIComponent(watchId)}`;
+                openInVlc(vlcStreamUrl, title);
+              } else {
+                window.open("https://www.videolan.org/vlc/", "_blank");
+              }
+            }
+          } catch {
+            window.open("https://www.videolan.org/vlc/", "_blank");
+          }
+        }}
+        className="absolute top-4 left-4 z-40 flex items-center gap-2 rounded-xl bg-orange-600/80 border border-orange-500/80 px-4 py-2 text-xs font-bold text-white shadow-2xl hover:bg-orange-600 focus:outline-none focus:ring-4 focus:ring-orange-500"
+        title="Ouvrir ce flux dans l'application VLC"
+      >
+        <span>📙 Ouvrir dans VLC</span>
+      </button>
 
       {/* Message OSD Numérique (Saisie zapping) */}
       {osdMsg && (

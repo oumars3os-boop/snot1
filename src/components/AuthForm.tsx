@@ -74,13 +74,13 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
           {mode === "register" ? "Création de compte admin" : audience === "admin" ? "Connexion administrateur" : audience === "client" ? "Connexion client" : "Connexion"}
         </h1>
         <p className="mb-6 text-sm text-zinc-400">
-          {mode === "login" ? "Numéro de téléphone et mot de passe." : "Créez un compte administrateur (premier compte ou option développeur)."}
+          {mode === "login" ? "Adresse MAC (ou téléphone) et mot de passe." : "Créez un compte administrateur (premier compte ou option développeur)."}
         </p>
         {notice && <p className="mb-4 rounded-lg border border-red-900/60 bg-red-950/30 p-3 text-xs text-red-300">{notice}</p>}
         <form onSubmit={submit} className="space-y-3">
           <input
             value={phone} onChange={(e) => setPhone(e.target.value)}
-            placeholder="+225 07 12 34 56 78" inputMode="tel" autoComplete="username"
+            placeholder="00:1A:79:XX:XX:XX ou Téléphone" autoComplete="username"
             className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-brand-500"
           />
           <input

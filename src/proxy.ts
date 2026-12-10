@@ -5,7 +5,16 @@ import { COOKIE_NAME } from "@/lib/constants";
 import { getHostMode, isAdminOnlyPath, readHostEnv, redirectTarget, roleAllowedOnHost } from "@/lib/hosts";
 
 // Fichiers publics : connexion, et relais signés (leur signature suffit).
-const PUBLIC = ["/login", "/register", "/api/auth", "/api/stream", "/api/img"];
+const PUBLIC = [
+  "/login",
+  "/register",
+  "/api/auth",
+  "/api/stream",
+  "/api/img",
+  "/api/health",
+  "/api/version",
+  "/api/v1",
+];
 const isPublic = (p: string) => PUBLIC.some((x) => p === x || p.startsWith(x + "/"));
 
 export async function proxy(req: NextRequest) {

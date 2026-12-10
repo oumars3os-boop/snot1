@@ -2,7 +2,7 @@ import type { Channel } from "./channels";
 
 export interface XtreamCfg { server: string; username: string; password: string; }
 
-const UA = "IPTVSmartersPro/1.0.0 (Windows NT 10.0; Win64; x64)";
+const UA = "SNOTV/1.0";
 
 function base(c: XtreamCfg): string {
   let s = (c.server ?? "").trim();

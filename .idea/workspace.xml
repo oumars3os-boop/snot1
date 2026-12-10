@@ -4,7 +4,34 @@
     <option name="autoReloadType" value="NONE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="" />
+    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.env.example" beforeDir="false" afterPath="$PROJECT_DIR$/.env.example" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/next.config.ts" beforeDir="false" afterPath="$PROJECT_DIR$/next.config.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/package-lock.json" beforeDir="false" afterPath="$PROJECT_DIR$/package-lock.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/package.json" beforeDir="false" afterPath="$PROJECT_DIR$/package.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/scripts/seed-admin.ts" beforeDir="false" afterPath="$PROJECT_DIR$/scripts/seed-admin.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/snot1" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/auth/login/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/auth/login/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/channels/jump/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/channels/jump/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/clients/[id]/channels/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/clients/[id]/channels/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/stream/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/stream/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/layout.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/layout.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/login/page.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/login/page.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/AuthForm.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/AuthForm.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ChannelCard.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ChannelCard.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ClientChannelsManager.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ClientChannelsManager.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ClientChannelsView.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ClientChannelsView.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ClientHomeDashboard.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ClientHomeDashboard.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ClientsManager.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ClientsManager.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/WatchClient.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/WatchClient.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/auth.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/auth.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/catalog.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/catalog.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/db.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/db.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/params.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/params.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/session.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/session.ts" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -39,7 +66,7 @@
     "kotlin-language-version-configured": "true",
     "last_opened_file_path": "D:/LOGICIEL PC/DEVELOPEUR/snot-app",
     "python.packages.toolwindow.project.migrated.to.right.top.v2": "true",
-    "settings.editor.selected.configurable": "preferences.pluginManager"
+    "settings.editor.selected.configurable": "com.google.gct.login2.settings.GoogleLoginApplicationSettingsConfigurableProvider"
   }
 }]]></component>
   <component name="TaskManager">

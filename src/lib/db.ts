@@ -1,6 +1,5 @@
 import { createClient, type Client as LibsqlClient } from "@libsql/client";
 import { Pool } from "pg";
-import bcrypt from "bcryptjs";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Couche base de données unique, deux moteurs possibles :
@@ -37,9 +36,14 @@ function isPg(): boolean {
 
 function libsql(): LibsqlClient {
   if (!g.__snotLibsql) {
+    const url = dbUrl();
+    const authToken = (process.env.LIBSQL_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || "").trim();
+    if (/^libsql:\/\//i.test(url) && !authToken) {
+      throw new Error("Jeton Turso manquant : configurez TURSO_AUTH_TOKEN côté serveur. Ne l'intégrez pas à l'application Android.");
+    }
     g.__snotLibsql = createClient({
-      url: dbUrl(),
-      authToken: (process.env.LIBSQL_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || "").trim() || undefined,
+      url,
+      authToken: authToken || undefined,
     });
   }
   return g.__snotLibsql;
@@ -137,14 +141,20 @@ function chunk<T>(a: T[], n: number): T[][] {
 function ddl(pgMode: boolean): string[] {
   const id = pgMode ? "SERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
   const ts = pgMode ? "TIMESTAMPTZ NOT NULL DEFAULT now()" : "TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))";
+  const expiry = pgMode ? "TIMESTAMPTZ NOT NULL" : "TEXT NOT NULL";
   return [
     `CREATE TABLE IF NOT EXISTS users (
-      id ${id}, phone TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+      id ${id}, mac TEXT UNIQUE, phone TEXT UNIQUE, password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'client', expires_at TEXT, name TEXT, email TEXT,
-      vod_enabled INTEGER NOT NULL DEFAULT 1, created_at ${ts})`,
+      vod_enabled INTEGER NOT NULL DEFAULT 1, favorites_customized INTEGER NOT NULL DEFAULT 0,
+      vlc_token TEXT, created_at ${ts})`,
     `CREATE TABLE IF NOT EXISTS sessions (
       jti TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       device TEXT, ip TEXT, created_at ${ts}, revoked INTEGER NOT NULL DEFAULT 0)`,
+    `CREATE TABLE IF NOT EXISTS app_tokens (
+      token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      device_id TEXT NOT NULL, device_name TEXT NOT NULL, expires_at ${expiry},
+      revoked_at TEXT, created_at ${ts})`,
     `CREATE TABLE IF NOT EXISTS playlists (
       id ${id}, name TEXT NOT NULL, type TEXT NOT NULL, url TEXT,
       server TEXT, username TEXT, password TEXT, raw TEXT,
@@ -166,12 +176,105 @@ function ddl(pgMode: boolean): string[] {
     `CREATE TABLE IF NOT EXISTS client_preferences (
       client_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       last_watched_url TEXT, startup_channel_url TEXT, auto_play INTEGER NOT NULL DEFAULT 1)`,
-    // Index : listes triées/paginées et recherche beaucoup plus rapides
-    `CREATE INDEX IF NOT EXISTS idx_xtream_list ON xtream_items (playlist_id, kind, name)`,
-    `CREATE INDEX IF NOT EXISTS idx_xtream_group ON xtream_items (playlist_id, kind, "group")`,
-    `CREATE INDEX IF NOT EXISTS idx_channels_group ON playlist_channels (playlist_id, "group")`,
-    `CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)`,
+    `CREATE TABLE IF NOT EXISTS subscriptions (
+      id ${id}, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      statut TEXT NOT NULL DEFAULT 'actif', nb_chaines_max INTEGER NOT NULL DEFAULT 20000)`,
   ];
+}
+
+const migrationColumns: Record<string, { name: string; definition: string }[]> = {
+  users: [
+    { name: "id", definition: "id INTEGER" },
+    { name: "mac", definition: "mac TEXT" },
+    { name: "phone", definition: "phone TEXT" },
+    { name: "password_hash", definition: "password_hash TEXT" },
+    { name: "role", definition: "role TEXT NOT NULL DEFAULT 'client'" },
+    { name: "expires_at", definition: "expires_at TEXT" },
+    { name: "name", definition: "name TEXT" },
+    { name: "email", definition: "email TEXT" },
+    { name: "vod_enabled", definition: "vod_enabled INTEGER NOT NULL DEFAULT 1" },
+    { name: "favorites_customized", definition: "favorites_customized INTEGER NOT NULL DEFAULT 0" },
+    { name: "vlc_token", definition: "vlc_token TEXT" },
+    { name: "created_at", definition: "created_at TEXT" },
+  ],
+  sessions: [
+    { name: "jti", definition: "jti TEXT" },
+    { name: "user_id", definition: "user_id INTEGER" },
+    { name: "device", definition: "device TEXT" },
+    { name: "ip", definition: "ip TEXT" },
+    { name: "created_at", definition: "created_at TEXT" },
+    { name: "revoked", definition: "revoked INTEGER NOT NULL DEFAULT 0" },
+  ],
+  app_tokens: [
+    { name: "token_hash", definition: "token_hash TEXT" },
+    { name: "user_id", definition: "user_id INTEGER" },
+    { name: "device_id", definition: "device_id TEXT" },
+    { name: "device_name", definition: "device_name TEXT" },
+    { name: "expires_at", definition: "expires_at TEXT" },
+    { name: "revoked_at", definition: "revoked_at TEXT" },
+    { name: "created_at", definition: "created_at TEXT" },
+  ],
+  playlists: [
+    { name: "id", definition: "id INTEGER" },
+    { name: "name", definition: "name TEXT" },
+    { name: "type", definition: "type TEXT" },
+    { name: "url", definition: "url TEXT" },
+    { name: "server", definition: "server TEXT" },
+    { name: "username", definition: "username TEXT" },
+    { name: "password", definition: "password TEXT" },
+    { name: "raw", definition: "raw TEXT" },
+    { name: "active", definition: "active INTEGER NOT NULL DEFAULT 1" },
+    { name: "created_at", definition: "created_at TEXT" },
+  ],
+  playlist_channels: [
+    { name: "playlist_id", definition: "playlist_id INTEGER" },
+    { name: "idx", definition: "idx INTEGER" },
+    { name: "name", definition: "name TEXT" },
+    { name: "logo", definition: "logo TEXT" },
+    { name: "group", definition: '"group" TEXT' },
+    { name: "url", definition: "url TEXT" },
+  ],
+  xtream_items: [
+    { name: "playlist_id", definition: "playlist_id INTEGER" },
+    { name: "kind", definition: "kind TEXT" },
+    { name: "item_id", definition: "item_id TEXT" },
+    { name: "name", definition: "name TEXT" },
+    { name: "logo", definition: "logo TEXT" },
+    { name: "group", definition: '"group" TEXT' },
+    { name: "ext", definition: "ext TEXT" },
+    { name: "year", definition: "year TEXT" },
+    { name: "data", definition: "data TEXT" },
+  ],
+  client_channels: [
+    { name: "client_id", definition: "client_id INTEGER" },
+    { name: "channel_url", definition: "channel_url TEXT" },
+  ],
+  client_favorites: [
+    { name: "client_id", definition: "client_id INTEGER" },
+    { name: "channel_url", definition: "channel_url TEXT" },
+  ],
+  client_preferences: [
+    { name: "client_id", definition: "client_id INTEGER" },
+    { name: "last_watched_url", definition: "last_watched_url TEXT" },
+    { name: "startup_channel_url", definition: "startup_channel_url TEXT" },
+    { name: "auto_play", definition: "auto_play INTEGER NOT NULL DEFAULT 1" },
+  ],
+  subscriptions: [
+    { name: "id", definition: "id INTEGER" },
+    { name: "user_id", definition: "user_id INTEGER" },
+    { name: "statut", definition: "statut TEXT NOT NULL DEFAULT 'actif'" },
+    { name: "nb_chaines_max", definition: "nb_chaines_max INTEGER NOT NULL DEFAULT 20000" },
+  ],
+};
+
+async function ensureLibsqlColumns(table: string, columns: { name: string; definition: string }[]): Promise<void> {
+  const result = await libsql().execute(`PRAGMA table_info("${table}")`);
+  const existing = new Set(result.rows.map((row) => String(row.name)));
+  for (const column of columns) {
+    if (!existing.has(column.name)) {
+      await libsql().execute(`ALTER TABLE "${table}" ADD COLUMN ${column.definition}`);
+    }
+  }
 }
 
 // Anciennes bases créées avec schema.sql (colonnes BOOLEAN) : on les convertit en INTEGER.
@@ -189,20 +292,15 @@ async function migratePg(): Promise<void> {
   }
 }
 
-async function seedDefaultAdmin() {
-  try {
-    const phone = "0555448945";
-    const password = "5544894";
-    const name = "snotv";
-    const hash = await bcrypt.hash(password, 10);
-    const existing = await q(`SELECT id FROM users WHERE phone = ?`, [phone]);
-    if (existing.length === 0) {
-      await q(`INSERT INTO users (phone, password_hash, role, name, vod_enabled) VALUES (?, ?, 'admin', ?, 1)`, [phone, hash, name]);
+async function migrateSchema(pgMode: boolean): Promise<void> {
+  for (const [table, columns] of Object.entries(migrationColumns)) {
+    if (pgMode) {
+      for (const column of columns) {
+        await pg().query(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS ${column.definition}`);
+      }
     } else {
-      await q(`UPDATE users SET password_hash = ?, role = 'admin', name = ?, vod_enabled = 1 WHERE id = ?`, [hash, name, existing[0].id]);
+      await ensureLibsqlColumns(table, columns);
     }
-  } catch (e: any) {
-    console.error("Seed admin error:", e?.message);
   }
 }
 
@@ -213,19 +311,25 @@ export function ensureDb(): Promise<void> {
       const stmts = ddl(pgMode);
       if (pgMode) {
         await pg().query(stmts.join(";\n"));
-        await migratePg().catch((e) => console.error("Migration PG ignorée :", e?.message));
-        await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS expires_at TEXT`).catch(() => {});
-        await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS name TEXT`).catch(() => {});
-        await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT`).catch(() => {});
-        await pg().query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS vod_enabled INTEGER NOT NULL DEFAULT 1`).catch(() => {});
+        await migratePg();
       } else {
         await libsql().executeMultiple(stmts.join(";\n"));
-        await libsql().execute(`ALTER TABLE users ADD COLUMN expires_at TEXT`).catch(() => {});
-        await libsql().execute(`ALTER TABLE users ADD COLUMN name TEXT`).catch(() => {});
-        await libsql().execute(`ALTER TABLE users ADD COLUMN email TEXT`).catch(() => {});
-        await libsql().execute(`ALTER TABLE users ADD COLUMN vod_enabled INTEGER NOT NULL DEFAULT 1`).catch(() => {});
       }
-      await seedDefaultAdmin();
+      await migrateSchema(pgMode);
+      await q(`CREATE INDEX IF NOT EXISTS idx_xtream_list ON xtream_items (playlist_id, kind, name)`);
+      await q(`CREATE INDEX IF NOT EXISTS idx_xtream_group ON xtream_items (playlist_id, kind, "group")`);
+      await q(`CREATE INDEX IF NOT EXISTS idx_channels_group ON playlist_channels (playlist_id, "group")`);
+      await q(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)`);
+      await q(`UPDATE app_tokens SET revoked_at = ?
+        WHERE token_hash IN (
+          SELECT token_hash FROM (
+            SELECT token_hash, ROW_NUMBER() OVER (
+              PARTITION BY user_id ORDER BY created_at DESC, token_hash DESC
+            ) AS position FROM app_tokens WHERE revoked_at IS NULL
+          ) active_tokens WHERE position > 1
+        )`, [new Date().toISOString()]);
+      await q(`CREATE UNIQUE INDEX IF NOT EXISTS idx_app_tokens_one_active_per_user
+        ON app_tokens (user_id) WHERE revoked_at IS NULL`);
     })().catch((e) => {
       g.__snotInit = undefined; // on retentera à la prochaine requête
       throw e;
@@ -254,6 +358,7 @@ export interface UserRow {
   role: "admin" | "client";
   expires_at: string | null;
   created_at: string;
+  vlc_token?: string | null;
 }
 export interface SessionRow { jti: string; user_id: number; device: string | null; ip: string | null; created_at: string; revoked: number; }
 export interface PlaylistRow { id: number; name: string; type: string; url: string | null; server: string | null; username: string | null; password: string | null; raw: string | null; active: number; created_at: string; }
@@ -280,14 +385,54 @@ export async function getUserByPhone(phone: string): Promise<UserRow | null> {
   await ensureDb();
   return ((await q(`SELECT * FROM users WHERE phone = ?`, [phone]))[0] as UserRow) ?? null;
 }
+export async function getUserByMac(mac: string): Promise<UserRow | null> {
+  await ensureDb();
+  return ((await q(`SELECT * FROM users WHERE mac = ?`, [mac]))[0] as UserRow) ?? null;
+}
+export async function getUserByVlcToken(token: string): Promise<UserRow | null> {
+  await ensureDb();
+  if (!token) return null;
+  return ((await q(`SELECT * FROM users WHERE vlc_token = ?`, [token]))[0] as UserRow) ?? null;
+}
+export async function getActiveAppTokenUser(tokenHash: string): Promise<{ id: number; role: "admin" | "client" } | null> {
+  await ensureDb();
+  const row = (await q(
+    `SELECT t.user_id, t.expires_at, u.role, u.expires_at AS user_expires_at
+     FROM app_tokens t JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ? AND t.revoked_at IS NULL`,
+    [tokenHash]
+  ))[0];
+  if (!row) return null;
+  const tokenExpiry = new Date(row.expires_at).getTime();
+  if (!Number.isFinite(tokenExpiry) || tokenExpiry <= Date.now()) return null;
+  if (row.role === "client" && row.user_expires_at) {
+    const userExpiry = new Date(row.user_expires_at).getTime();
+    if (!Number.isFinite(userExpiry) || userExpiry <= Date.now()) return null;
+  }
+  return { id: Number(row.user_id), role: row.role as "admin" | "client" };
+}
+export async function getClientVlcToken(userId: number): Promise<string> {
+  await ensureDb();
+  const u = await getUserById(userId);
+  if (u && (u as any).vlc_token) return (u as any).vlc_token;
+  const token = `vlc_${crypto.randomUUID().replace(/-/g, "")}`;
+  await q(`UPDATE users SET vlc_token = ? WHERE id = ?`, [token, userId]);
+  return token;
+}
+export async function revokeClientVlcToken(userId: number): Promise<string> {
+  await ensureDb();
+  const token = `vlc_${crypto.randomUUID().replace(/-/g, "")}`;
+  await q(`UPDATE users SET vlc_token = ? WHERE id = ?`, [token, userId]);
+  return token;
+}
 export async function getUserById(id: number): Promise<UserRow | null> {
   await ensureDb();
   return ((await q(`SELECT * FROM users WHERE id = ?`, [id]))[0] as UserRow) ?? null;
 }
-export async function createUser(phone: string, passwordHash: string, role: "admin" | "client", name?: string, email?: string): Promise<UserRow> {
+export async function createUser(phone: string, passwordHash: string, role: "admin" | "client", name?: string, email?: string, mac?: string): Promise<UserRow> {
   await ensureDb();
-  await q(`INSERT INTO users (phone, password_hash, role, name, email) VALUES (?, ?, ?, ?, ?)`, [phone, passwordHash, role, name || null, email || null]);
-  const r = await q(`SELECT * FROM users WHERE phone = ?`, [phone]);
+  await q(`INSERT INTO users (phone, mac, password_hash, role, name, email) VALUES (?, ?, ?, ?, ?, ?)`, [phone || null, mac || null, passwordHash, role, name || null, email || null]);
+  const r = mac ? await q(`SELECT * FROM users WHERE mac = ?`, [mac]) : await q(`SELECT * FROM users WHERE phone = ?`, [phone]);
   if (!r[0]) throw new Error("Création du compte impossible (la base n'a rien renvoyé).");
   return r[0] as UserRow;
 }
@@ -314,6 +459,12 @@ export async function blockClient(clientId: number): Promise<void> {
 export async function updateClientVod(clientId: number, enabled: boolean): Promise<void> {
   await ensureDb();
   await q(`UPDATE users SET vod_enabled = ? WHERE id = ? AND role = 'client'`, [enabled ? 1 : 0, clientId]);
+}
+
+export async function getClientMaxChannels(clientId: number): Promise<number> {
+  await ensureDb();
+  const r = await q(`SELECT nb_chaines_max FROM subscriptions WHERE user_id = ? AND statut = 'actif' ORDER BY id DESC LIMIT 1`, [clientId]);
+  return Number(r[0]?.nb_chaines_max ?? 20000);
 }
 
 export async function isVodEnabledForClient(clientId: number): Promise<boolean> {
@@ -357,17 +508,162 @@ export async function listClients(): Promise<ClientRow[]> {
   }
   return out;
 }
-export async function updateUserPassword(id: number, hash: string): Promise<void> {
+export async function updateUserPasswordAndRevokeLogins(id: number, hash: string): Promise<void> {
   await ensureDb();
-  await q(`UPDATE users SET password_hash = ? WHERE id = ?`, [hash, id]);
+  const timestamp = new Date().toISOString();
+  await tx([
+    { text: `UPDATE users SET password_hash = ?, vlc_token = NULL WHERE id = ?`, args: [hash, id] },
+    { text: `UPDATE sessions SET revoked = 1 WHERE user_id = ?`, args: [id] },
+    { text: `UPDATE app_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, args: [timestamp, id] },
+  ]);
 }
 export async function deleteUser(id: number): Promise<void> {
   await ensureDb();
   await tx([
+    { text: `DELETE FROM app_tokens WHERE user_id = ?`, args: [id] },
     { text: `DELETE FROM client_channels WHERE client_id = ?`, args: [id] },
     { text: `DELETE FROM sessions WHERE user_id = ?`, args: [id] },
     { text: `DELETE FROM users WHERE id = ?`, args: [id] },
   ]);
+}
+export async function revokeClientLogins(userId: number, exceptJti: string | null = null): Promise<void> {
+  await ensureDb();
+  const timestamp = new Date().toISOString();
+  const sessionUpdate = exceptJti
+    ? { text: `UPDATE sessions SET revoked = 1 WHERE user_id = ? AND jti <> ?`, args: [userId, exceptJti] }
+    : { text: `UPDATE sessions SET revoked = 1 WHERE user_id = ?`, args: [userId] };
+  await tx([
+    sessionUpdate,
+    { text: `UPDATE app_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, args: [timestamp, userId] },
+    { text: `UPDATE users SET vlc_token = NULL WHERE id = ?`, args: [userId] },
+  ]);
+}
+
+export async function createClientWebSession(
+  jti: string,
+  userId: number,
+  device: string | null,
+  ip: string | null
+): Promise<void> {
+  await ensureDb();
+  if (isPg()) {
+    const client = await pg().connect();
+    try {
+      await client.query("BEGIN");
+      const user = await client.query(`SELECT role FROM users WHERE id = $1 FOR UPDATE`, [userId]);
+      if (!user.rows[0]) throw new Error("Compte introuvable.");
+      if (user.rows[0].role === "client") {
+        await client.query(`UPDATE sessions SET revoked = 1 WHERE user_id = $1`, [userId]);
+        await client.query(
+          `UPDATE app_tokens SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL`,
+          [new Date().toISOString(), userId]
+        );
+        await client.query(`UPDATE users SET vlc_token = NULL WHERE id = $1`, [userId]);
+      }
+      await client.query(
+        `INSERT INTO sessions (jti, user_id, device, ip, revoked) VALUES ($1, $2, $3, $4, 0)`,
+        [jti, userId, device, ip]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+    return;
+  }
+
+  const transaction = await libsql().transaction("write");
+  try {
+    const user = await transaction.execute({ sql: `SELECT role FROM users WHERE id = ?`, args: [userId] });
+    if (!user.rows[0]) throw new Error("Compte introuvable.");
+    if (user.rows[0].role === "client") {
+      await transaction.execute({ sql: `UPDATE sessions SET revoked = 1 WHERE user_id = ?`, args: [userId] });
+      await transaction.execute({
+        sql: `UPDATE app_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+        args: [new Date().toISOString(), userId],
+      });
+      await transaction.execute({ sql: `UPDATE users SET vlc_token = NULL WHERE id = ?`, args: [userId] });
+    }
+    await transaction.execute({
+      sql: `INSERT INTO sessions (jti, user_id, device, ip, revoked) VALUES (?, ?, ?, ?, 0)`,
+      args: [jti, userId, device, ip],
+    });
+    await transaction.commit();
+  } catch (error) {
+    await transaction.rollback();
+    throw error;
+  } finally {
+    transaction.close();
+  }
+}
+
+export async function issueAppToken(
+  tokenHash: string,
+  userId: number,
+  role: "admin" | "client",
+  expectedPasswordHash: string,
+  deviceId: string,
+  deviceName: string,
+  expiresAt: string
+): Promise<void> {
+  await ensureDb();
+  if (isPg()) {
+    const client = await pg().connect();
+    try {
+      await client.query("BEGIN");
+      const user = await client.query(`SELECT role, password_hash FROM users WHERE id = $1 FOR UPDATE`, [userId]);
+      if (!user.rows[0] || user.rows[0].role !== role || user.rows[0].password_hash !== expectedPasswordHash) {
+        throw new Error("Compte modifié ou supprimé.");
+      }
+      if (role === "client") {
+        await client.query(`UPDATE sessions SET revoked = 1 WHERE user_id = $1`, [userId]);
+        await client.query(
+          `UPDATE app_tokens SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL`,
+          [new Date().toISOString(), userId]
+        );
+        await client.query(`UPDATE users SET vlc_token = NULL WHERE id = $1`, [userId]);
+      }
+      await client.query(
+        `INSERT INTO app_tokens (user_id, device_id, device_name, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+        [userId, deviceId, deviceName, tokenHash, expiresAt]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+    return;
+  }
+
+  const transaction = await libsql().transaction("write");
+  try {
+    const user = await transaction.execute({ sql: `SELECT role, password_hash FROM users WHERE id = ?`, args: [userId] });
+    if (!user.rows[0] || user.rows[0].role !== role || user.rows[0].password_hash !== expectedPasswordHash) {
+      throw new Error("Compte modifié ou supprimé.");
+    }
+    if (role === "client") {
+      await transaction.execute({ sql: `UPDATE sessions SET revoked = 1 WHERE user_id = ?`, args: [userId] });
+      await transaction.execute({
+        sql: `UPDATE app_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+        args: [new Date().toISOString(), userId],
+      });
+      await transaction.execute({ sql: `UPDATE users SET vlc_token = NULL WHERE id = ?`, args: [userId] });
+    }
+    await transaction.execute({
+      sql: `INSERT INTO app_tokens (user_id, device_id, device_name, token_hash, expires_at) VALUES (?, ?, ?, ?, ?)`,
+      args: [userId, deviceId, deviceName, tokenHash, expiresAt],
+    });
+    await transaction.commit();
+  } catch (error) {
+    await transaction.rollback();
+    throw error;
+  } finally {
+    transaction.close();
+  }
 }
 
 // ── Sessions ─────────────────────────────────────────────────────────────────
@@ -504,13 +800,79 @@ export async function setClientChannels(clientId: number, urls: string[]): Promi
   await tx(stmts);
 }
 
+// ── Favoris Client (Persistance Serveur & Synchronisation) ─────────────────────
+export async function getClientFavoriteUrls(clientId: number): Promise<{ isCustomized: boolean; urls: string[] }> {
+  await ensureDb();
+  const userRow = (await q(`SELECT favorites_customized FROM users WHERE id = ?`, [clientId]))[0];
+  const isCustomized = Number(userRow?.favorites_customized ?? 0) !== 0;
+
+  if (!isCustomized) {
+    // Tant que non personnalisé : toutes les chaînes autorisées par l'admin sont automatiquement favoris
+    const urls = await getClientChannelUrls(clientId);
+    return { isCustomized: false, urls };
+  }
+
+  // Si personnalisé : intersection stricte entre les favoris choisis et les chaînes toujours autorisées
+  const rows = await q(
+    `SELECT cf.channel_url FROM client_favorites cf
+     JOIN client_channels cc ON cc.client_id = cf.client_id AND cc.channel_url = cf.channel_url
+     WHERE cf.client_id = ?`,
+    [clientId]
+  );
+  return { isCustomized: true, urls: rows.map((x) => x.channel_url as string) };
+}
+
+export async function toggleClientFavorite(clientId: number, channelUrl: string): Promise<{ isCustomized: boolean; isFav: boolean; urls: string[] }> {
+  await ensureDb();
+  // Sécurité 403 : Vérifier que la chaîne est bien assignée au client
+  const isAllowed = await isChannelAllowedForClient(clientId, channelUrl);
+  if (!isAllowed) {
+    throw new Error("Chaîne non autorisée pour ce client");
+  }
+
+  const userRow = (await q(`SELECT favorites_customized FROM users WHERE id = ?`, [clientId]))[0];
+  let isCustomized = Number(userRow?.favorites_customized ?? 0) !== 0;
+
+  if (!isCustomized) {
+    // Premier basculement : figer l'état actuel complet dans client_favorites et marquer la personnalisation
+    const assignedUrls = await getClientChannelUrls(clientId);
+    const stmts: Stmt[] = [{ text: `UPDATE users SET favorites_customized = 1 WHERE id = ?`, args: [clientId] }];
+    for (const part of chunk(assignedUrls, 300)) {
+      stmts.push({
+        text: `INSERT INTO client_favorites (client_id, channel_url) VALUES ${part.map(() => "(?, ?)").join(", ")} ON CONFLICT DO NOTHING`,
+        args: part.flatMap((u) => [clientId, u]),
+      });
+    }
+    await tx(stmts);
+    isCustomized = true;
+  }
+
+  const existing = await q(`SELECT 1 FROM client_favorites WHERE client_id = ? AND channel_url = ?`, [clientId, channelUrl]);
+  let isFav = false;
+
+  if (existing.length > 0) {
+    await q(`DELETE FROM client_favorites WHERE client_id = ? AND channel_url = ?`, [clientId, channelUrl]);
+    isFav = false;
+  } else {
+    await q(`INSERT INTO client_favorites (client_id, channel_url) VALUES (?, ?) ON CONFLICT DO NOTHING`, [clientId, channelUrl]);
+    isFav = true;
+  }
+
+  const favData = await getClientFavoriteUrls(clientId);
+  return { isCustomized: true, isFav, urls: favData.urls };
+}
+
 // ── Catalogue paginé (recherche + filtre par groupe faits en SQL) ─────────────
 export interface CatalogQuery { clientId?: number | null; q?: string; group?: string; limit: number; offset: number; }
 
 async function clientRestriction(clientId?: number | null): Promise<{ sql: string; args: any[] }> {
   if (!clientId) return { sql: "", args: [] };
   const n = Number((await q(`SELECT COUNT(*) AS n FROM client_channels WHERE client_id = ?`, [clientId]))[0]?.n ?? 0);
-  if (n === 0) return { sql: "", args: [] }; // aucune sélection enregistrée : le client voit tout le catalogue
+  if (n === 0) {
+    // Aucune chaîne autorisée par l'administrateur pour ce client → Retourne 0 chaîne (état vide propre)
+    return { sql: ` AND 1 = 0`, args: [] };
+  }
+  // Seules les chaînes explicitement autorisées par l'administrateur sont retournées
   return { sql: ` AND pc.url IN (SELECT channel_url FROM client_channels WHERE client_id = ?)`, args: [clientId] };
 }
 
@@ -566,9 +928,8 @@ export async function getChannelRow(playlistId: number, idx: number) {
 }
 export async function isChannelAllowedForClient(clientId: number, url: string): Promise<boolean> {
   await ensureDb();
-  const n = Number((await q(`SELECT COUNT(*) AS n FROM client_channels WHERE client_id = ?`, [clientId]))[0]?.n ?? 0);
-  if (n === 0) return true;
-  return (await q(`SELECT 1 AS ok FROM client_channels WHERE client_id = ? AND channel_url = ?`, [clientId, url])).length > 0;
+  const r = await q(`SELECT 1 AS ok FROM client_channels WHERE client_id = ? AND channel_url = ?`, [clientId, url]);
+  return r.length > 0;
 }
 export async function listAllChannelsFlat() {
   await ensureDb();

@@ -1,18 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { signTarget, verifyTarget } from "@/lib/stream";
+import { createHash } from "crypto";
+import { signTarget, verifyTarget, type StreamAccess } from "@/lib/stream";
+import { getActiveAppTokenUser, getActiveSessionUser, getUserById } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-
-// Liste de fausses identités (Caméléon) pour tromper le fournisseur IPTV
-const USER_AGENTS = [
-  "CanalPlusSport/5.12.0 (Android TV; SDK 30; Build/RP1A.200720.011)",
-  "CanalPlus/6.11.0 (Android 11; SmartTV; Build/RQ3A.210805.001)",
-  "IPTVSmartersPro/3.1.5 (Android 11; SmartTV; Build/RQ3A.210805.001)",
-  "TiviMate/4.7.0 (Android TV; SDK 30; Build/RP1A.200720.011)",
-  "VLC/3.0.18 LibVLC/3.0.18",
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-];
 
 function isManifest(target: string, contentType: string | null): boolean {
   if ((contentType ?? "").toLowerCase().includes("mpegurl")) return true;
@@ -23,14 +15,8 @@ function isManifest(target: string, contentType: string | null): boolean {
   }
 }
 
-function rewriteManifest(text: string, base: string): string {
-  const abs = (u: string) => {
-    try {
-      return signTarget(new URL(u, base).toString());
-    } catch {
-      return u;
-    }
-  };
+function rewriteManifest(text: string, base: string, access: StreamAccess): string {
+  const abs = (u: string) => signTarget(new URL(u, base).toString(), access);
   return text
     .split(/\r?\n/)
     .map((line) => {
@@ -43,51 +29,19 @@ function rewriteManifest(text: string, base: string): string {
 }
 
 async function fetchUpstreamWithRetry(target: string, range: string | null, signal: AbortSignal): Promise<Response> {
-  let targetUrl: URL;
-  try {
-    targetUrl = new URL(target);
-  } catch {
-    targetUrl = new URL("http://localhost");
-  }
+  const headers: Record<string, string> = {
+    "User-Agent": "SNOTV-Relay/1.0",
+    "Accept": "video/mp4,video/webm,video/*,*/*;q=0.8",
+    "Accept-Encoding": "identity",
+  };
+  if (range) headers["Range"] = range;
 
-  let lastRes: Response | null = null;
-
-  for (let i = 0; i < USER_AGENTS.length; i++) {
-    // 🎭 TECHNIQUE CAMÉLÉON : Rotation aléatoire de l'User-Agent et fausse IP client (X-Forwarded-For)
-    const randomUA = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
-    const fakeIp = `192.168.${Math.floor(Math.random() * 250) + 1}.${Math.floor(Math.random() * 250) + 1}`;
-
-    const headers: Record<string, string> = {
-      "User-Agent": randomUA,
-      "Referer": `${targetUrl.origin}/`,
-      "Origin": targetUrl.origin,
-      "Accept": "video/mp4,video/webm,video/*,*/*;q=0.8",
-      "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
-      "Accept-Encoding": "identity",
-      "Connection": "keep-alive",
-      "X-Requested-With": "com.canalplus.androidtv",
-      "X-Forwarded-For": fakeIp,
-    };
-    if (range) headers["Range"] = range;
-
-    try {
-      const res = await fetch(target, {
-        headers,
-        redirect: "follow",
-        cache: "no-store",
-        signal,
-      });
-      if (res.ok || res.status === 206) return res;
-      lastRes = res;
-      if (![401, 403, 500, 502, 503].includes(res.status)) {
-        return res;
-      }
-    } catch (e) {
-      if (i === USER_AGENTS.length - 1) throw e;
-    }
-  }
-
-  return lastRes ?? new Response("Flux refusé par le fournisseur", { status: 502 });
+  return fetch(target, {
+    headers,
+    redirect: "follow",
+    cache: "no-store",
+    signal,
+  });
 }
 
 export async function OPTIONS() {
@@ -103,8 +57,25 @@ export async function OPTIONS() {
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
-  const target = verifyTarget(sp.get("u"), sp.get("e"), sp.get("s"));
-  if (!target) return NextResponse.json({ error: "Lien de lecture invalide ou expiré" }, { status: 403 });
+  const verified = verifyTarget(
+    sp.get("u"), sp.get("e"), sp.get("s"), sp.get("uid"), sp.get("jti"), sp.get("ath"), sp.get("vth")
+  );
+  if (!verified) return NextResponse.json({ error: "Lien de lecture invalide ou expiré" }, { status: 403 });
+  const { url: target, access } = verified;
+  const user = access.sessionJti
+    ? await getActiveSessionUser(access.sessionJti, access.userId)
+    : access.appTokenHash
+      ? (await getActiveAppTokenUser(access.appTokenHash))?.id === access.userId
+        ? await getUserById(access.userId)
+        : null
+      : await getUserById(access.userId);
+  if (access.vlcTokenHash && (!user?.vlc_token
+    || createHash("sha256").update(user.vlc_token).digest("hex") !== access.vlcTokenHash)) {
+    return NextResponse.json({ error: "Jeton VLC révoqué" }, { status: 401 });
+  }
+  if (!user || (user.role === "client" && user.expires_at && (!Number.isFinite(new Date(user.expires_at).getTime()) || new Date(user.expires_at).getTime() <= Date.now()))) {
+    return NextResponse.json({ error: "Compte supprimé ou abonnement expiré" }, { status: 401 });
+  }
 
   const range = req.headers.get("range");
   let upstream: Response;
@@ -130,7 +101,7 @@ export async function GET(req: NextRequest) {
 
   const ctype = upstream.headers.get("content-type");
   if (isManifest(upstream.url || target, ctype)) {
-    const body = rewriteManifest(await upstream.text(), upstream.url || target);
+    const body = rewriteManifest(await upstream.text(), upstream.url || target, access);
     return new Response(body, {
       status: 200,
       headers: { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "private, max-age=2, no-store", ...corsHeaders },

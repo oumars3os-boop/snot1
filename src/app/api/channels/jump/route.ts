@@ -4,7 +4,7 @@ import { q, ensureDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
-// Permet de sauter directement à la n-ième chaîne (supporte un nombre illimité de chaînes : 10, 100, 10000, 1000000...)
+// Permet de sauter directement à la n-ième chaîne assignée au client connecté
 export async function GET(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Non authentifié" }, { status: 401 });
@@ -25,10 +25,11 @@ export async function GET(req: NextRequest) {
     if (cid) {
       const countRes = await q(`SELECT COUNT(*) AS n FROM client_channels WHERE client_id = ?`, [cid]);
       const n = Number(countRes[0]?.n ?? 0);
-      if (n > 0) {
-        restriction = ` AND pc.url IN (SELECT channel_url FROM client_channels WHERE client_id = ?)`;
-        args.push(cid);
+      if (n === 0) {
+        return NextResponse.json({ error: "Aucune chaîne disponible" }, { status: 404 });
       }
+      restriction = ` AND pc.url IN (SELECT channel_url FROM client_channels WHERE client_id = ?)`;
+      args.push(cid);
     }
 
     const rows = await q(

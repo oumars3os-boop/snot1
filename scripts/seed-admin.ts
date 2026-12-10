@@ -40,9 +40,9 @@ async function seedAdmin() {
     process.exit(1);
   }
 
-  const dbUrl = process.env.DATABASE_URL;
+  const dbUrl = process.env.POSTGRES_URL || process.env.DATABASE_URL || process.env.LIBSQL_URL || process.env.TURSO_DATABASE_URL;
   if (!dbUrl || dbUrl.includes("@host:")) {
-    console.error("❌ ERREUR: La variable DATABASE_URL est manquante ou invalide.");
+    console.error("❌ ERREUR: La variable de base de données (POSTGRES_URL, DATABASE_URL, TURSO_DATABASE_URL) est manquante ou invalide.");
     process.exit(1);
   }
 

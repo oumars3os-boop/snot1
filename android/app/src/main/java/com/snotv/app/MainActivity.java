@@ -1,14 +1,19 @@
 package com.snotv.app;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.KeyEvent;
 import android.view.View;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
+import java.util.Map;
 
 public class MainActivity extends BridgeActivity {
 
     private VlcPlayerManager vlcPlayerManager;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean backPressInProgress;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -43,6 +48,12 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void handleBackPressed() {
+        if (backPressInProgress) {
+            return;
+        }
+        backPressInProgress = true;
+        mainHandler.postDelayed(() -> backPressInProgress = false, 1000);
+
         if (vlcPlayerManager != null && vlcPlayerManager.handleBack()) {
             return;
         }
@@ -51,6 +62,7 @@ public class MainActivity extends BridgeActivity {
                 "(function() { return (typeof window.__handleBackPress === 'function') ? window.__handleBackPress() : false; })();",
                 value -> {
                     if ("true".equals(value)) {
+                        mainHandler.post(() -> backPressInProgress = false);
                         return;
                     }
 
@@ -61,24 +73,28 @@ public class MainActivity extends BridgeActivity {
                         } else {
                             cleanupAndExit();
                         }
+                        backPressInProgress = false;
                     });
                 }
             );
         } else {
             cleanupAndExit();
+            backPressInProgress = false;
         }
     }
 
     public void playVlc(
         String url,
         String sessionId,
+        Map<String, String> headers,
         Runnable onClose,
-        VlcPlayerManager.ChannelSelectionListener onChannelSelected
+        VlcPlayerManager.ChannelSelectionListener onChannelSelected,
+        VlcPlayerManager.PlaybackErrorListener onPlaybackError
     ) {
-        vlcPlayerManager.play(url, sessionId, () -> {
+        vlcPlayerManager.play(url, sessionId, headers, () -> {
             restoreSystemUi();
             onClose.run();
-        }, onChannelSelected);
+        }, onChannelSelected, onPlaybackError);
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -116,6 +132,7 @@ public class MainActivity extends BridgeActivity {
         if (vlcPlayerManager != null && vlcPlayerManager.isShowing()) {
             vlcPlayerManager.stop();
         }
+        finish();
     }
 
     @Override

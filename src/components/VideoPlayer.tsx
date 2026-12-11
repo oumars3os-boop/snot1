@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import type { NativePlaybackHeaders } from "@/lib/vlcNative";
 
 export default function VideoPlayer({
   url,
@@ -9,6 +10,9 @@ export default function VideoPlayer({
   muted = false,
   compact = false,
   nativePlayback = true,
+  nativeHeaders,
+  onNativePlaybackError,
+  onNativePlaybackClosed,
 }: {
   url: string;
   poster?: string;
@@ -17,12 +21,24 @@ export default function VideoPlayer({
   muted?: boolean;
   compact?: boolean;
   nativePlayback?: boolean;
+  nativeHeaders?: NativePlaybackHeaders;
+  onNativePlaybackError?: () => void;
+  onNativePlaybackClosed?: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hasPlayed, setHasPlayed] = useState(false);
+  const [nativeFailedUrl, setNativeFailedUrl] = useState<string | null>(null);
   const hasPlayedRef = useRef(false);
+  const nativePlaybackErrorRef = useRef(onNativePlaybackError);
+  const nativePlaybackClosedRef = useRef(onNativePlaybackClosed);
+  nativePlaybackErrorRef.current = onNativePlaybackError;
+  nativePlaybackClosedRef.current = onNativePlaybackClosed;
+
+  useEffect(() => {
+    setNativeFailedUrl(null);
+  }, [url]);
 
   // Empêcher la pause sur les chaînes en direct (comportement de vraie TV)
   useEffect(() => {
@@ -52,7 +68,7 @@ export default function VideoPlayer({
     let netRetries = 0;
     let mediaRetries = 0;
     let stopNativePlayer: (() => Promise<void>) | null = null;
-    let removeNativeListener: (() => Promise<void>) | null = null;
+    const removeNativeListeners: Array<() => Promise<void>> = [];
     let retryTimeout: NodeJS.Timeout | null = null;
     let autoplayMuted = false;
 
@@ -105,20 +121,54 @@ export default function VideoPlayer({
 
     const initPlayer = async () => {
       const { Capacitor } = await import("@capacitor/core");
-      if (nativePlayback && Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
-        const { VlcPlayer } = await import("@/lib/vlcNative");
-        const listener = await VlcPlayer.addListener("closed", () => setLoading(false));
-        removeNativeListener = () => listener.remove();
-        stopNativePlayer = () => VlcPlayer.stop();
-        if (cancelled) {
-          await removeNativeListener();
+      if (
+        nativePlayback
+        && nativeFailedUrl !== url
+        && Capacitor.isNativePlatform()
+        && Capacitor.getPlatform() === "android"
+      ) {
+        try {
+          const { VlcPlayer } = await import("@/lib/vlcNative");
+          const sessionId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          const closedListener = await VlcPlayer.addListener("closed", () => {
+            if (!cancelled) nativePlaybackClosedRef.current?.();
+          });
+          removeNativeListeners.push(() => closedListener.remove());
+          const errorListener = await VlcPlayer.addListener("playbackError", (event) => {
+            if (cancelled || event.sessionId !== sessionId) return;
+            setNativeFailedUrl(url);
+            nativePlaybackErrorRef.current?.();
+          });
+          removeNativeListeners.push(() => errorListener.remove());
+          stopNativePlayer = async () => {
+            await new Promise<void>((resolve) => setTimeout(resolve, 300));
+            await VlcPlayer.stop({ sessionId });
+          };
+          if (cancelled) {
+            await Promise.all(removeNativeListeners.map((remove) => remove()));
+            return;
+          }
+          await VlcPlayer.play({
+            url: new URL(url, window.location.origin).toString(),
+            sessionId,
+            headers: {
+              userAgent: navigator.userAgent,
+              referer: window.location.href,
+              ...nativeHeaders,
+            },
+          });
+          if (cancelled) return;
+          hasPlayedRef.current = true;
+          setHasPlayed(true);
+          setLoading(false);
+          return;
+        } catch (cause) {
+          if (cancelled) return;
+          console.warn("Le lecteur VLC natif n’a pas démarré ; bascule vers le lecteur Web.", cause);
+          setNativeFailedUrl(url);
+          nativePlaybackErrorRef.current?.();
           return;
         }
-        await VlcPlayer.play({ url: new URL(url, window.location.origin).toString() });
-        hasPlayedRef.current = true;
-        setHasPlayed(true);
-        setLoading(false);
-        return;
       }
 
       // Les URL signées du proxy masquent l'extension d'origine dans un jeton chiffré.
@@ -174,6 +224,12 @@ export default function VideoPlayer({
         if (!data?.fatal) return;
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           netRetries += 1;
+          if (netRetries > 3) {
+            setError("Le flux reste inaccessible après trois tentatives. Vérifiez la session ou la source.");
+            setLoading(false);
+            nativePlaybackErrorRef.current?.();
+            return;
+          }
           setError("Connexion interrompue, reconnexion au flux…");
           setLoading(false);
           if (retryTimeout) clearTimeout(retryTimeout);
@@ -243,8 +299,16 @@ export default function VideoPlayer({
           console.debug("Impossible de conserver la dernière image du flux.", error);
         }
       }
-      if (removeNativeListener) void removeNativeListener();
-      if (stopNativePlayer) void stopNativePlayer();
+      for (const remove of removeNativeListeners) {
+        void remove().catch((cause: unknown) => {
+          console.error("Impossible de retirer l’écouteur VLC.", cause);
+        });
+      }
+      if (stopNativePlayer) {
+        void stopNativePlayer().catch((cause: unknown) => {
+          console.error("Impossible d’arrêter la session VLC.", cause);
+        });
+      }
       if (retryTimeout) clearTimeout(retryTimeout);
       video.removeEventListener("playing", handlePlaying);
       video.removeEventListener("waiting", handleWaiting);
@@ -257,7 +321,7 @@ export default function VideoPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [url, isHls, muted, nativePlayback, ext]);
+  }, [url, isHls, muted, nativePlayback, nativeFailedUrl, nativeHeaders, ext]);
 
   return (
     <div className={`relative h-full w-full ${compact ? "bg-transparent" : "bg-black"} flex items-center justify-center overflow-hidden select-none`}>

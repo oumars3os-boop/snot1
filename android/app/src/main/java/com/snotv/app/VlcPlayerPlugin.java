@@ -7,6 +7,8 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONArray;
 import org.json.JSONException;
+import java.util.HashMap;
+import java.util.Map;
 
 @CapacitorPlugin(name = "VlcPlayer")
 public class VlcPlayerPlugin extends Plugin {
@@ -15,9 +17,22 @@ public class VlcPlayerPlugin extends Plugin {
     public void play(PluginCall call) {
         String url = call.getString("url");
         String sessionId = call.getString("sessionId");
-        if (url == null || url.isEmpty() || sessionId == null || sessionId.isEmpty()) {
-            call.reject("URL du flux ou identifiant de session manquant.");
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("URL du flux manquante.");
             return;
+        }
+        if (sessionId == null || sessionId.trim().isEmpty()) {
+            call.reject("Identifiant de lecture manquant.");
+            return;
+        }
+
+        Map<String, String> headers = new HashMap<>();
+        org.json.JSONObject rawHeaders = call.getObject("headers");
+        if (rawHeaders != null) {
+            copyHeader(rawHeaders, headers, "userAgent");
+            copyHeader(rawHeaders, headers, "referer");
+            copyHeader(rawHeaders, headers, "cookie");
+            copyHeader(rawHeaders, headers, "authorization");
         }
 
         getActivity().runOnUiThread(() -> {
@@ -25,18 +40,36 @@ public class VlcPlayerPlugin extends Plugin {
                 ((MainActivity) getActivity()).playVlc(
                     url,
                     sessionId,
+                    headers,
                     () -> notifyListeners("closed", new JSObject()),
                     channelId -> {
                         JSObject data = new JSObject();
                         data.put("id", channelId);
                         notifyListeners("channelSelected", data);
+                    },
+                    (failedSessionId, message) -> {
+                        JSObject data = new JSObject();
+                        data.put("sessionId", failedSessionId);
+                        data.put("message", message);
+                        notifyListeners("playbackError", data);
                     }
                 );
                 call.resolve();
             } catch (Exception error) {
-                call.reject("Impossible de démarrer la lecture VLC.", error);
+                call.reject("Impossible de démarrer VLC pour cette URL.", error);
             }
         });
+    }
+
+    private void copyHeader(
+        org.json.JSONObject source,
+        Map<String, String> destination,
+        String key
+    ) {
+        String value = source.optString(key, "").trim();
+        if (!value.isEmpty()) {
+            destination.put(key.toLowerCase(java.util.Locale.ROOT), value);
+        }
     }
 
     @PluginMethod

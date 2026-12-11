@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import VideoPlayer from "./VideoPlayer";
 import type { ChannelLite } from "@/lib/catalog";
 import SmartImg from "./SmartImg";
@@ -15,26 +15,56 @@ export default function WatchClient({
   isClient: boolean; subscriptionExpiresAt: string | null;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [channels, setChannels] = useState<ChannelLite[]>([]);
   const [showOverlay, setShowOverlay] = useState(false);
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [numBuffer, setNumBuffer] = useState("");
   const [osdMsg, setOsdMsg] = useState<string | null>(null);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const hideOverlayTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  const go = (id: string | null) => id && router.push(`/watch/${encodeURIComponent(id)}`);
+  const go = (id: string | null) => {
+    if (!id) return;
+    setShowOverlay(false);
+    router.push(`/watch/${encodeURIComponent(id)}`);
+  };
+  const encodedId = pathname.split("/").pop();
+  let currentId = encodedId ?? "";
+  try { currentId = encodedId ? decodeURIComponent(encodedId) : ""; } catch {}
+  const currentIndex = channels.findIndex((channel) => channel.id === currentId);
+  const visibleStart = Math.max(0, Math.min(selectedIndex - 7, channels.length - 15));
+  const visibleChannels = channels.slice(visibleStart, visibleStart + 15);
+
+  function openChannelList() {
+    setSelectedIndex(currentIndex >= 0 ? currentIndex : 0);
+    setShowOverlay(true);
+  }
+
+  function moveSelection(delta: number) {
+    if (!channels.length) return;
+    setSelectedIndex((index) => (index + delta + channels.length) % channels.length);
+  }
+
+  function zap(delta: number) {
+    if (channels.length) {
+      const base = currentIndex >= 0 ? currentIndex : selectedIndex;
+      go(channels[(base + delta + channels.length) % channels.length].id);
+      return;
+    }
+    go(delta < 0 ? prevId : nextId);
+  }
 
   // Charger la liste des favoris pour le zapping D-Pad
   useEffect(() => {
-    Promise.all([fetch("/api/channels?page=1&limit=300"), fetch("/api/client/favorites")])
+    Promise.all([fetch("/api/channels?page=1&limit=20000"), fetch("/api/client/favorites")])
       .then(async ([channelsRes, favoritesRes]) => {
         const [data, favorites] = await Promise.all([channelsRes.json(), favoritesRes.json()]);
         if (data.channels && data.channels.length > 0) {
           const favIds: string[] = Array.isArray(favorites.ids) ? favorites.ids : [];
           localStorage.setItem("snot_favs", JSON.stringify(favIds));
           const favChannels = data.channels.filter((c: ChannelLite) => favIds.includes(c.id));
-          setChannels(favorites.isCustomized ? favChannels : data.channels);
+          setChannels(favorites.isCustomized && favChannels.length > 0 ? favChannels : data.channels);
         }
       })
       .catch(() => {});
@@ -53,11 +83,6 @@ export default function WatchClient({
       // Ignorer
     }
   }, []);
-
-  function resetOverlayTimeout() {
-    if (hideOverlayTimerRef.current) clearTimeout(hideOverlayTimerRef.current);
-    hideOverlayTimerRef.current = setTimeout(() => setShowOverlay(false), 6000);
-  }
 
   function extractDigit(e: KeyboardEvent): string | null {
     if (/^[0-9]$/.test(e.key)) return e.key;
@@ -123,33 +148,29 @@ export default function WatchClient({
         return;
       }
 
-      if (action === "CH_UP" || action === "UP") {
-        if (!showOverlay) {
-          e.preventDefault();
-          go(nextId);
-        } else {
-          resetOverlayTimeout();
-        }
+      if (action === "UP" || action === "DOWN") {
+        e.preventDefault();
+        if (!showOverlay) openChannelList();
+        else moveSelection(action === "UP" ? -1 : 1);
         return;
       }
 
-      if (action === "CH_DOWN" || action === "DOWN") {
-        if (!showOverlay) {
-          e.preventDefault();
-          go(prevId);
-        } else {
-          resetOverlayTimeout();
-        }
+      if (action === "LEFT" || action === "CH_DOWN") {
+        e.preventDefault();
+        zap(-1);
         return;
       }
 
-      if (action === "LEFT" || action === "RIGHT") {
-        if (!showOverlay) {
-          setShowOverlay(true);
-          resetOverlayTimeout();
-        } else {
-          resetOverlayTimeout();
-        }
+      if (action === "RIGHT" || action === "CH_UP") {
+        e.preventDefault();
+        zap(1);
+        return;
+      }
+
+      if (action === "OK") {
+        e.preventDefault();
+        if (showOverlay && channels[selectedIndex]) go(channels[selectedIndex].id);
+        else openChannelList();
         return;
       }
 
@@ -164,9 +185,8 @@ export default function WatchClient({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       if (timerRef.current) clearTimeout(timerRef.current);
-      if (hideOverlayTimerRef.current) clearTimeout(hideOverlayTimerRef.current);
     };
-  }, [channels, showOverlay, prevId, nextId, backHref, router]);
+  }, [channels, showOverlay, selectedIndex, currentIndex, prevId, nextId, backHref, router]);
 
   function handleBack() {
     try {
@@ -199,45 +219,57 @@ export default function WatchClient({
         </div>
       )}
 
-      {/* Tiroir / Overlay des chaînes favorites (Apparition sur D-Pad télécommande) */}
+      {/* Sélecteur plein écran : haut/bas déplacent le focus, OK confirme. */}
       {showOverlay && (
-        <div className="absolute inset-y-0 right-0 z-45 flex w-80 flex-col border-l border-zinc-800 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-md transition-all">
-          <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
-            <h2 className="text-sm font-bold text-white">⭐ Liste des chaînes ({channels.length})</h2>
-            <button
-              onClick={() => setShowOverlay(false)}
-              className="rounded-lg bg-zinc-800 px-2.5 py-1 text-xs text-zinc-400 hover:bg-zinc-700 focus:ring-2 focus:ring-brand-500"
-            >
-              ✕ Fermer
-            </button>
+        <div className="fixed inset-0 z-[60] flex flex-col bg-zinc-950/98 p-5 text-white backdrop-blur-lg sm:p-8">
+          <div className="mx-auto flex w-full max-w-5xl items-center justify-between border-b border-zinc-800 pb-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-widest text-brand-300">Télévision en direct</p>
+              <h2 className="mt-1 text-xl font-black sm:text-3xl">Choisir une chaîne</h2>
+            </div>
+            <span className="text-xs text-zinc-400">↑ ↓ Parcourir · OK Valider · ← → Zap</span>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+          <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center overflow-hidden py-5">
             {channels.length === 0 ? (
-              <p className="p-4 text-xs text-zinc-400">Aucune chaîne disponible.</p>
+              <p className="p-4 text-center text-zinc-400">Chargement des chaînes…</p>
             ) : (
-              channels.map((c, idx) => (
+              visibleChannels.map((c, offset) => {
+                const idx = visibleStart + offset;
+                const isSelected = selectedIndex === idx;
+                return (
                 <button
                   key={c.id}
                   onClick={() => {
-                    setShowOverlay(false);
+                    setSelectedIndex(idx);
                     go(c.id);
                   }}
-                  className="group flex w-full items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900 p-2.5 text-left transition hover:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500 focus:bg-brand-600/30"
+                  aria-selected={isSelected}
+                  className={`flex w-full items-center gap-4 rounded-xl border px-4 py-3 text-left transition focus:outline-none ${
+                    isSelected ? "scale-[1.02] border-brand-400 bg-brand-600/30 ring-2 ring-brand-400" : "border-transparent bg-zinc-900/60 hover:border-zinc-700"
+                  }`}
                 >
-                  <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-zinc-950 text-xs font-bold text-brand-400">
+                  <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-zinc-950 text-sm font-bold text-brand-300">
                     #{idx + 1}
                   </span>
-                  <div className="h-8 w-8 flex-shrink-0 overflow-hidden rounded bg-zinc-950 flex items-center justify-center">
+                  <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded bg-zinc-950">
                     <SmartImg src={imgSrc(c.logo)} fallback={c.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-semibold text-white group-hover:text-brand-300">{c.name}</p>
-                    {c.group && <p className="truncate text-[10px] text-zinc-400">{c.group}</p>}
+                    <p className="truncate font-bold">{c.name}</p>
+                    {c.group && <p className="truncate text-xs text-zinc-400">{c.group}</p>}
                   </div>
+                  {isSelected && <span className="text-xs font-bold uppercase text-brand-200">Sélection</span>}
                 </button>
-              ))
+                );
+              })
             )}
+          </div>
+          <div className="mx-auto flex w-full max-w-5xl items-center justify-between border-t border-zinc-800 pt-4 text-sm">
+            <p className="truncate pr-4 text-zinc-300">
+              {channels[selectedIndex] ? `${selectedIndex + 1} / ${channels.length} · ${channels[selectedIndex].name}` : "Aucune chaîne"}
+            </p>
+            <button onClick={() => setShowOverlay(false)} className="shrink-0 rounded-lg border border-zinc-700 px-4 py-2 text-zinc-300 hover:bg-zinc-800">Retour à la lecture</button>
           </div>
         </div>
       )}

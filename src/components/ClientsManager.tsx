@@ -5,6 +5,8 @@ import { formatPhone } from "@/lib/phone";
 
 interface SessionInfo { jti: string; device: string | null; ip: string | null; createdAt: string; }
 interface Client { id: number; phone: string; name: string | null; email: string | null; role: string; expiresAt: string | null; vodEnabled: boolean; createdAt: string; channelCount: number; activeSessions: SessionInfo[]; }
+interface ClientChannel { id: string; name: string; logo: string | null; group: string | null; url: string; }
+interface ChannelGroup { id: number; name: string; channels: string[]; createdBy: number; createdAt: string; }
 
 function LongPressDeleteButton({ onDelete }: { onDelete: () => void }) {
   const [progress, setProgress] = useState(0);
@@ -80,6 +82,12 @@ export default function ClientsManager() {
   const [password, setPassword] = useState("");
   const [months, setMonths] = useState(1);
   const [isTest24h, setIsTest24h] = useState(false);
+  const [groups, setGroups] = useState<ChannelGroup[]>([]);
+  const [channels, setChannels] = useState<ClientChannel[]>([]);
+  const [selectedGroupId, setSelectedGroupId] = useState("");
+  const [selectedChannelUrls, setSelectedChannelUrls] = useState<string[]>([]);
+  const [channelSearch, setChannelSearch] = useState("");
+  const [resourceError, setResourceError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -88,6 +96,16 @@ export default function ClientsManager() {
     if (res.ok) setItems((await res.json()).clients);
   }
   useEffect(() => { load(); }, []);
+  useEffect(() => {
+    void Promise.all([fetch("/api/groups"), fetch("/api/groups/channels")])
+      .then(async ([groupsRes, channelsRes]) => {
+        if (!groupsRes.ok || !channelsRes.ok) throw new Error("Impossible de charger les packs et les chaînes.");
+        const [groupsData, channelsData] = await Promise.all([groupsRes.json(), channelsRes.json()]);
+        setGroups(groupsData.groups);
+        setChannels(channelsData.channels);
+      })
+      .catch((cause: unknown) => setResourceError(cause instanceof Error ? cause.message : "Erreur de chargement des packs."));
+  }, []);
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -95,13 +113,26 @@ export default function ClientsManager() {
     const res = await fetch("/api/clients", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone, name, email, password, months, test24h: isTest24h }),
+      body: JSON.stringify({ phone, name, email, password, months, test24h: isTest24h, channelUrls: selectedChannelUrls }),
     });
     const data = await res.json().catch(() => ({}));
     setBusy(false);
     if (!res.ok) { setError(data.error ?? "Erreur"); return; }
     setPhone(""); setName(""); setEmail(""); setPassword(""); setIsTest24h(false);
+    setSelectedGroupId(""); setSelectedChannelUrls([]); setChannelSearch("");
     await load();
+  }
+
+  function chooseGroup(groupId: string) {
+    setSelectedGroupId(groupId);
+    const group = groups.find((item) => String(item.id) === groupId);
+    setSelectedChannelUrls(group ? [...group.channels] : []);
+  }
+
+  function toggleChannel(url: string) {
+    setSelectedChannelUrls((current) => current.includes(url)
+      ? current.filter((value) => value !== url)
+      : [...current, url]);
   }
   async function remove(id: number) {
     const res = await fetch(`/api/clients/${id}`, { method: "DELETE" });
@@ -150,6 +181,9 @@ export default function ClientsManager() {
   }
 
   const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-brand-500";
+  const channelMatches = channelSearch.trim()
+    ? channels.filter((channel) => `${channel.name} ${channel.group ?? ""}`.toLowerCase().includes(channelSearch.trim().toLowerCase())).slice(0, 100)
+    : channels.filter((channel) => selectedChannelUrls.includes(channel.url)).slice(0, 100);
   return (
     <div className="space-y-6">
       <form onSubmit={add} className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 space-y-3">
@@ -159,6 +193,46 @@ export default function ClientsManager() {
           <input className={input} type="email" placeholder="Adresse e-mail" value={email} onChange={(e) => setEmail(e.target.value)} />
           <input className={input} placeholder="Téléphone (+225...)" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
           <input className={input} type="password" placeholder="Mot de passe (6 min)" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </div>
+        <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
+          <label className="block text-xs font-semibold text-zinc-300" htmlFor="client-channel-group">Choisir un pack</label>
+          <select
+            id="client-channel-group"
+            className={input}
+            value={selectedGroupId}
+            onChange={(e) => chooseGroup(e.target.value)}
+          >
+            <option value="">Aucun pack</option>
+            {groups.map((group) => <option key={group.id} value={group.id}>{group.name} ({group.channels.length} chaînes)</option>)}
+          </select>
+          <p className="text-xs text-zinc-400">
+            {selectedChannelUrls.length} chaîne(s) présélectionnée(s). Vous pouvez modifier la sélection avant d'enregistrer.
+          </p>
+          <input
+            className={input}
+            placeholder="Rechercher une chaîne ou un groupe"
+            value={channelSearch}
+            onChange={(e) => setChannelSearch(e.target.value)}
+          />
+          <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-zinc-800 p-2">
+            {resourceError && <p className="text-xs text-red-400">{resourceError}</p>}
+            {!resourceError && channels.length === 0 && <p className="text-xs text-zinc-500">Chargement des chaînes…</p>}
+            {!channelSearch && selectedChannelUrls.length === 0 && <p className="text-xs text-zinc-500">Choisissez un pack ou recherchez une chaîne à ajouter.</p>}
+            {channelMatches.map((channel) => (
+              <label key={channel.url} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-900">
+                <input
+                  type="checkbox"
+                  checked={selectedChannelUrls.includes(channel.url)}
+                  onChange={() => toggleChannel(channel.url)}
+                  className="h-4 w-4 accent-brand-500"
+                />
+                <span className="min-w-0 flex-1 truncate">{channel.name}</span>
+                {channel.group && <span className="max-w-32 truncate text-zinc-500">{channel.group}</span>}
+              </label>
+            ))}
+            {channelMatches.length === 100 && <p className="p-2 text-xs text-zinc-500">Affichage limité aux 100 premiers résultats. Précisez votre recherche.</p>}
+            {channelSearch && channelMatches.length === 0 && <p className="p-2 text-xs text-zinc-500">Aucune chaîne trouvée.</p>}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <select disabled={isTest24h} className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none text-zinc-300 disabled:opacity-40" value={months} onChange={(e) => setMonths(Number(e.target.value))}>

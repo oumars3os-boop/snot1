@@ -33,6 +33,7 @@ export default async function Home() {
             {counts && <p className="text-sm text-zinc-400">{counts.channels} chaînes · {counts.movies} films · {counts.series} séries dans le catalogue.</p>}
             <div className="grid gap-4 sm:grid-cols-3">
               <Link href="/playlists" className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 hover:border-brand-500 font-semibold">📁 Gérer les Playlists</Link>
+              <Link href="/programs" className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 hover:border-brand-500 font-semibold">📺 Mes programmes</Link>
               <Link href="/clients" className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 hover:border-brand-500 font-semibold">👥 Gérer les Clients</Link>
               <Link href="/sessions" className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 hover:border-brand-500 font-semibold">📱 Appareils connectés</Link>
             </div>

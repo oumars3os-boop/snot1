@@ -173,6 +173,12 @@ function ddl(pgMode: boolean): string[] {
     `CREATE TABLE IF NOT EXISTS client_favorites (
       client_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       channel_url TEXT NOT NULL, PRIMARY KEY (client_id, channel_url))`,
+    `CREATE TABLE IF NOT EXISTS channel_groups (
+      id ${id}, name TEXT NOT NULL, created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at ${ts})`,
+    `CREATE TABLE IF NOT EXISTS channel_group_channels (
+      group_id INTEGER NOT NULL REFERENCES channel_groups(id) ON DELETE CASCADE,
+      channel_url TEXT NOT NULL, PRIMARY KEY (group_id, channel_url))`,
     `CREATE TABLE IF NOT EXISTS client_preferences (
       client_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       last_watched_url TEXT, startup_channel_url TEXT, auto_play INTEGER NOT NULL DEFAULT 1)`,
@@ -362,6 +368,13 @@ export interface UserRow {
 }
 export interface SessionRow { jti: string; user_id: number; device: string | null; ip: string | null; created_at: string; revoked: number; }
 export interface PlaylistRow { id: number; name: string; type: string; url: string | null; server: string | null; username: string | null; password: string | null; raw: string | null; active: number; created_at: string; }
+export interface ChannelGroup {
+  id: number;
+  name: string;
+  channels: string[];
+  createdBy: number;
+  createdAt: string;
+}
 export interface ClientRow {
   id: number;
   phone: string;
@@ -779,6 +792,76 @@ export async function setClientChannels(clientId: number, urls: string[]): Promi
     });
   }
   await tx(stmts);
+}
+
+export async function listSavedChannelGroups(): Promise<ChannelGroup[]> {
+  await ensureDb();
+  const [groups, channels] = await Promise.all([
+    q(`SELECT id, name, created_by, created_at FROM channel_groups ORDER BY name, id`),
+    q(`SELECT group_id, channel_url FROM channel_group_channels ORDER BY group_id, channel_url`),
+  ]);
+  const channelsByGroup = new Map<number, string[]>();
+  for (const row of channels) {
+    const id = Number(row.group_id);
+    const urls = channelsByGroup.get(id) ?? [];
+    urls.push(String(row.channel_url));
+    channelsByGroup.set(id, urls);
+  }
+  return groups.map((row) => ({
+    id: Number(row.id),
+    name: String(row.name),
+    channels: channelsByGroup.get(Number(row.id)) ?? [],
+    createdBy: Number(row.created_by),
+    createdAt: iso(row.created_at),
+  }));
+}
+
+export async function createSavedChannelGroup(name: string, channels: string[], createdBy: number): Promise<number> {
+  await ensureDb();
+  const result = await q(
+    `INSERT INTO channel_groups (name, created_by) VALUES (?, ?) RETURNING id`,
+    [name, createdBy]
+  );
+  const id = Number(result[0]?.id);
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error("Création du programme impossible.");
+  const stmts: Stmt[] = [];
+  for (const part of chunk([...new Set(channels)], 300)) {
+    stmts.push({
+      text: `INSERT INTO channel_group_channels (group_id, channel_url) VALUES ${part.map(() => "(?, ?)").join(", ")}`,
+      args: part.flatMap((url) => [id, url]),
+    });
+  }
+  await tx(stmts);
+  return id;
+}
+
+export async function updateSavedChannelGroup(id: number, name: string, channels: string[]): Promise<boolean> {
+  await ensureDb();
+  const existing = await q(`SELECT id FROM channel_groups WHERE id = ?`, [id]);
+  if (!existing.length) return false;
+  const stmts: Stmt[] = [
+    { text: `UPDATE channel_groups SET name = ? WHERE id = ?`, args: [name, id] },
+    { text: `DELETE FROM channel_group_channels WHERE group_id = ?`, args: [id] },
+  ];
+  for (const part of chunk([...new Set(channels)], 300)) {
+    stmts.push({
+      text: `INSERT INTO channel_group_channels (group_id, channel_url) VALUES ${part.map(() => "(?, ?)").join(", ")}`,
+      args: part.flatMap((url) => [id, url]),
+    });
+  }
+  await tx(stmts);
+  return true;
+}
+
+export async function deleteSavedChannelGroup(id: number): Promise<boolean> {
+  await ensureDb();
+  const existing = await q(`SELECT id FROM channel_groups WHERE id = ?`, [id]);
+  if (!existing.length) return false;
+  await tx([
+    { text: `DELETE FROM channel_group_channels WHERE group_id = ?`, args: [id] },
+    { text: `DELETE FROM channel_groups WHERE id = ?`, args: [id] },
+  ]);
+  return true;
 }
 
 // ── Favoris Client (Persistance Serveur & Synchronisation) ─────────────────────

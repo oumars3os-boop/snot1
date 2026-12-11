@@ -3,11 +3,10 @@
   "appName": "SNOTV",
   "webDir": "www",
   "server": {
-    "url": "http://135.126.194.109:3000",
-    "cleartext": true,
+    "url": "https://snot1-ucst.onrender.com",
+    "cleartext": false,
     "allowNavigation": [
-      "135.126.194.109",
-      "*.snot.tv"
+      "snot1-ucst.onrender.com"
     ]
   },
   "android": {

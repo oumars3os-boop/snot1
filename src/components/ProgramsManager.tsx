@@ -2,14 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Capacitor } from "@capacitor/core";
+import { normalizeChannelList } from "@/lib/channel-response";
 
-interface Channel {
-  id: string;
-  name: string;
-  logo: string | null;
-  group: string | null;
-  url: string;
-}
+type Channel = ReturnType<typeof normalizeChannelList>[number];
 
 interface ChannelGroup {
   id: number;
@@ -28,6 +23,9 @@ export default function ProgramsManager() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [catalogueState, setCatalogueState] = useState<"loading" | "error" | "empty" | "success">("loading");
+  const [catalogueRetry, setCatalogueRetry] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
   const [androidNative, setAndroidNative] = useState(false);
   const [openingNative, setOpeningNative] = useState(false);
 
@@ -36,28 +34,67 @@ export default function ProgramsManager() {
   }, []);
 
   async function load() {
-    const [groupsRes, channelsRes] = await Promise.all([fetch("/api/groups"), fetch("/api/groups/channels")]);
-    if (!groupsRes.ok || !channelsRes.ok) throw new Error("Impossible de charger les programmes et le catalogue.");
-    const [groupsData, channelsData] = await Promise.all([groupsRes.json(), channelsRes.json()]);
-    setGroups(groupsData.groups);
-    setChannels(channelsData.channels);
+    setCatalogueState("loading");
+    setError(null);
+    try {
+      const [groupsRes, channelsRes] = await Promise.all([
+        fetch("/api/groups", { cache: "no-store", credentials: "same-origin" }),
+        fetch("/api/groups/channels", { cache: "no-store", credentials: "same-origin" }),
+      ]);
+      if (!groupsRes.ok || !channelsRes.ok) {
+        throw new Error("Impossible de charger les programmes et le catalogue.");
+      }
+      const [groupsData, channelsData] = await Promise.all([groupsRes.json(), channelsRes.json()]);
+      if (!Array.isArray(groupsData?.groups)) throw new Error("Format de réponse des programmes invalide.");
+      const nextChannels = normalizeChannelList(channelsData);
+      setGroups(groupsData.groups);
+      setChannels(nextChannels);
+      setCatalogueState(nextChannels.length === 0 ? "empty" : "success");
+    } catch (cause) {
+      setCatalogueState("error");
+      setError(cause instanceof Error ? cause.message : "Erreur de chargement.");
+      throw cause;
+    }
   }
 
   useEffect(() => {
-    void load().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Erreur de chargement."));
-  }, []);
+    let cancelled = false;
+    void load().catch((cause: unknown) => {
+      if (!cancelled) {
+        setCatalogueState("error");
+        setError(cause instanceof Error ? cause.message : "Erreur de chargement.");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogueRetry]);
 
   const filteredChannels = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return query
-      ? channels.filter((channel) => `${channel.name} ${channel.group ?? ""}`.toLowerCase().includes(query)).slice(0, 150)
-      : channels.filter((channel) => selected.includes(channel.url)).slice(0, 150);
-  }, [channels, search, selected]);
+    return channels.filter((channel) =>
+      !query || `${channel.name} ${channel.group ?? ""}`.toLowerCase().includes(query)
+    );
+  }, [channels, search]);
+  const pageSize = 150;
+  const totalPages = Math.max(1, Math.ceil(filteredChannels.length / pageSize));
+  const pageChannels = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filteredChannels.slice(start, start + pageSize);
+  }, [filteredChannels, currentPage]);
+
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(page, totalPages));
+  }, [totalPages]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search]);
 
   function edit(group: ChannelGroup) {
     setEditingId(group.id);
     setName(group.name);
-    setSelected([...group.channels]);
+    setSelected([...new Set(group.channels)]);
     setSearch("");
     setError(null);
   }
@@ -73,6 +110,14 @@ export default function ProgramsManager() {
     setSelected((current) => current.includes(url)
       ? current.filter((value) => value !== url)
       : [...current, url]);
+  }
+
+  function togglePage() {
+    const pageUrls = pageChannels.map((channel) => channel.url);
+    const allSelected = pageUrls.length > 0 && pageUrls.every((url) => selected.includes(url));
+    setSelected((current) => allSelected
+      ? current.filter((url) => !pageUrls.includes(url))
+      : [...new Set([...current, ...pageUrls])]);
   }
 
   async function save(e: React.FormEvent) {
@@ -99,14 +144,15 @@ export default function ProgramsManager() {
   async function remove(group: ChannelGroup) {
     if (!confirm(`Supprimer le programme « ${group.name} » ?`)) return;
     setError(null);
-    const res = await fetch(`/api/groups/${group.id}`, { method: "DELETE" });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(data.error ?? "Impossible de supprimer le programme.");
-      return;
+    try {
+      const res = await fetch(`/api/groups/${group.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Impossible de supprimer le programme.");
+      if (editingId === group.id) resetForm();
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Impossible de supprimer le programme.");
     }
-    if (editingId === group.id) resetForm();
-    await load();
   }
 
   async function openNativePrograms() {
@@ -158,9 +204,24 @@ export default function ProgramsManager() {
             onChange={(e) => setSearch(e.target.value)}
           />
           <div className="max-h-[55vh] space-y-1 overflow-y-auto rounded-xl border border-zinc-800 p-2">
-            {channels.length === 0 && <p className="p-3 text-sm text-zinc-500">Chargement du catalogue…</p>}
-            {!search && selected.length === 0 && <p className="p-3 text-sm text-zinc-500">Recherchez une chaîne pour l'ajouter au programme.</p>}
-            {filteredChannels.map((channel) => (
+            {catalogueState === "loading" && channels.length === 0 && <p className="p-3 text-sm text-zinc-500">Chargement du catalogue…</p>}
+            {catalogueState === "error" && channels.length === 0 && (
+              <div className="p-3 text-sm text-red-400">
+                <p>{error ?? "Impossible de charger le catalogue."}</p>
+                <button type="button" onClick={() => setCatalogueRetry((value) => value + 1)} className="mt-2 underline">Réessayer</button>
+              </div>
+            )}
+            {catalogueState === "empty" && <p className="p-3 text-sm text-zinc-500">Aucune chaîne disponible. Vérifiez que vos playlists sont actives et synchronisées.</p>}
+            {catalogueState === "error" && channels.length > 0 && <p role="alert" className="p-2 text-sm text-red-400">{error}</p>}
+            {channels.length > 0 && (
+              <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-zinc-400">
+                <span>{filteredChannels.length} chaîne(s) trouvée(s) · {selected.length} sélectionnée(s)</span>
+                <button type="button" onClick={togglePage} className="shrink-0 underline">
+                  {pageChannels.length > 0 && pageChannels.every((channel) => selected.includes(channel.url)) ? "Retirer cette page" : "Sélectionner cette page"}
+                </button>
+              </div>
+            )}
+            {pageChannels.map((channel) => (
               <label key={channel.url} className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-sm hover:bg-zinc-800">
                 <input
                   type="checkbox"
@@ -172,8 +233,14 @@ export default function ProgramsManager() {
                 {channel.group && <span className="max-w-40 truncate text-xs text-zinc-500">{channel.group}</span>}
               </label>
             ))}
-            {filteredChannels.length === 150 && <p className="p-2 text-xs text-zinc-500">150 résultats affichés au maximum, précisez votre recherche.</p>}
-            {search && filteredChannels.length === 0 && <p className="p-3 text-sm text-zinc-500">Aucune chaîne trouvée.</p>}
+            {channels.length > 0 && filteredChannels.length === 0 && <p className="p-3 text-sm text-zinc-500">Aucune chaîne trouvée.</p>}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-zinc-800 px-2 pt-2 text-xs text-zinc-400">
+                <button type="button" disabled={currentPage <= 1} onClick={() => setCurrentPage((page) => Math.max(1, page - 1))} className="disabled:opacity-40">← Précédent</button>
+                <span>Page {currentPage} / {totalPages}</span>
+                <button type="button" disabled={currentPage >= totalPages} onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))} className="disabled:opacity-40">Suivant →</button>
+              </div>
+            )}
           </div>
           {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
           <div className="flex gap-2">

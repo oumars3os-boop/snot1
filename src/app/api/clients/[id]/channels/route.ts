@@ -4,6 +4,8 @@ import { getUserById, getClientChannelUrls, setClientChannels, getClientMaxChann
 import { getAllChannels } from "@/lib/catalog";
 import { emitRealtimeEvent } from "@/lib/realtime";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
   const { id } = await ctx.params;
@@ -12,10 +14,13 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   const all = await getAllChannels();
   const allowed = new Set(await getClientChannelUrls(u.id));
   const maxChannels = await getClientMaxChannels(u.id);
-  return NextResponse.json({
-    maxChannels,
-    channels: all.map((c) => ({ id: c.id, name: c.name, logo: c.logo ?? null, group: c.group ?? null, url: c.url, allowed: allowed.has(c.url) })),
-  });
+  return NextResponse.json(
+    {
+      maxChannels,
+      channels: all.map((c) => ({ id: c.id, name: c.name, logo: c.logo ?? null, group: c.group ?? null, url: c.url, allowed: allowed.has(c.url) })),
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
 
 export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -23,8 +28,11 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   const { id } = await ctx.params;
   const u = await getUserById(Number(id));
   if (!u || u.role !== "client") return NextResponse.json({ error: "Client introuvable" }, { status: 404 });
-  const body = await req.json();
-  const urls: string[] = Array.isArray(body.urls) ? body.urls.map(String) : [];
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || !Array.isArray(body.urls) || body.urls.some((url: unknown) => typeof url !== "string" || !url.trim())) {
+    return NextResponse.json({ error: "Liste de chaînes invalide." }, { status: 400 });
+  }
+  const urls = [...new Set<string>(body.urls.map((url: string) => url.trim()))];
 
   const maxChannels = await getClientMaxChannels(u.id);
   if (urls.length > maxChannels) {
@@ -35,12 +43,14 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   }
 
   const catalogUrls = new Set((await getAllChannels()).map((c) => c.url));
-  const kept = [...new Set(urls)].filter((u) => catalogUrls.has(u));
-  await setClientChannels(u.id, kept);
+  if (urls.some((url) => !catalogUrls.has(url))) {
+    return NextResponse.json({ error: "La sélection contient une chaîne qui n'est plus disponible." }, { status: 400 });
+  }
+  await setClientChannels(u.id, urls);
 
   // Diffusion de l'événement Temps Réel SSE au client concerné et à l'admin
   emitRealtimeEvent({ type: "channel_update", userId: u.id });
   emitRealtimeEvent({ type: "client_list_update" });
 
-  return NextResponse.json({ ok: true, count: kept.length });
+  return NextResponse.json({ ok: true, count: urls.length });
 }

@@ -3,15 +3,9 @@ import { useEffect, useMemo, useState, useRef } from "react";
 import Link from "next/link";
 import { formatPhone } from "@/lib/phone";
 import VideoPlayer from "./VideoPlayer";
+import { normalizeChannelList } from "@/lib/channel-response";
 
-interface ChannelRow {
-  id: string;
-  name: string;
-  logo: string | null;
-  group: string | null;
-  url: string;
-  allowed: boolean;
-}
+type ChannelRow = ReturnType<typeof normalizeChannelList>[number];
 
 type ChannelStatus = "loading" | "online" | "offline";
 const ITEMS_PER_PAGE = 12; // 3 colonnes x 4 lignes (ou 2 sur mobile)
@@ -27,6 +21,10 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   const [currentPage, setCurrentPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState(false);
+  const [loadState, setLoadState] = useState<"loading" | "error" | "empty" | "success">("loading");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   // Status et tickets proxy par URL de chaîne (mémorisés)
   const [statuses, setStatuses] = useState<Record<string, ChannelStatus>>({});
@@ -37,16 +35,36 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   const [modalTitle, setModalTitle] = useState("");
 
   useEffect(() => {
+    let cancelled = false;
+    setLoadState("loading");
+    setLoadError(null);
     (async () => {
-      const res = await fetch(`/api/clients/${clientId}/channels`);
-      if (res.ok) {
-        const data = await res.json();
-        setChannels(data.channels);
-        setMaxChannels(data.maxChannels ?? 20000);
-        setSelected(new Set(data.channels.filter((c: ChannelRow) => c.allowed).map((c: ChannelRow) => c.url)));
+      try {
+        const res = await fetch(`/api/clients/${clientId}/channels`, {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error ?? "Impossible de charger le catalogue du client.");
+        const nextChannels = normalizeChannelList(data);
+        const nextMax = Number(data.maxChannels);
+        if (!cancelled) {
+          setChannels(nextChannels);
+          setMaxChannels(Number.isFinite(nextMax) && nextMax >= 0 ? nextMax : 20000);
+          setSelected(new Set(nextChannels.filter((channel) => channel.allowed).map((channel) => channel.url)));
+          setLoadState(nextChannels.length === 0 ? "empty" : "success");
+        }
+      } catch (cause) {
+        if (!cancelled) {
+          setLoadState("error");
+          setLoadError(cause instanceof Error ? cause.message : "Erreur de chargement du catalogue.");
+        }
       }
     })();
-  }, [clientId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId, loadAttempt]);
 
   const groups = useMemo(
     () => [...new Set(channels.map((c) => c.group).filter((g): g is string => Boolean(g)))].sort(),
@@ -69,6 +87,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
       const st = statuses[c.url] || "loading";
       const matchStatus =
         statusFilter === "all" ? true :
+        st === "loading" ? true :
         statusFilter === "online" ? st === "online" :
         statusFilter === "offline" ? st === "offline" : true;
       return matchGroup && matchSearch && matchStatus;
@@ -86,6 +105,10 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
     const start = (currentPage - 1) * ITEMS_PER_PAGE;
     return visible.slice(start, start + ITEMS_PER_PAGE);
   }, [visible, currentPage]);
+
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(page, totalPages));
+  }, [totalPages]);
 
   function toggle(url: string) {
     setSelected((prev) => {
@@ -114,6 +137,23 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
     });
   }
 
+  function selectAllOnPage() {
+    const pageUrls = [...new Set(paginatedChannels.map((channel) => channel.url))];
+    setSelected((prev) => {
+      const additions = pageUrls.filter((url) => !prev.has(url));
+      if (prev.size + additions.length > maxChannels) {
+        alert(`Quota maximum atteint (${maxChannels} chaînes).`);
+        return prev;
+      }
+      return new Set([...prev, ...additions]);
+    });
+  }
+
+  function removeAllOnPage() {
+    const pageUrls = new Set(paginatedChannels.map((channel) => channel.url));
+    setSelected((prev) => new Set([...prev].filter((url) => !pageUrls.has(url))));
+  }
+
   function removeOfflineOnPage() {
     const offlineUrls = paginatedChannels.filter((c) => statuses[c.url] === "offline").map((c) => c.url);
     setSelected((prev) => {
@@ -139,16 +179,21 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   async function save() {
     setBusy(true);
     setSaved(null);
-    const res = await fetch(`/api/clients/${clientId}/channels`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ urls: [...selected] }),
-    });
-    setBusy(false);
-    if (res.ok) setSaved("Sélection enregistrée avec succès.");
-    else {
+    setSaveError(false);
+    try {
+      const res = await fetch(`/api/clients/${clientId}/channels`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ urls: [...selected] }),
+      });
       const data = await res.json().catch(() => ({}));
-      setSaved(data.error ?? "Erreur lors de l'enregistrement.");
+      if (!res.ok) throw new Error(data.error ?? "Erreur lors de l'enregistrement.");
+      setSaved(`Sélection enregistrée (${Number(data.count) || 0} chaîne(s)).`);
+    } catch (cause) {
+      setSaveError(true);
+      setSaved(cause instanceof Error ? cause.message : "Erreur lors de l'enregistrement.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -207,6 +252,12 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
         </div>
         <div className="flex flex-wrap gap-2 pt-2 border-t border-zinc-800 items-center justify-between">
           <div className="flex flex-wrap gap-2">
+            <button onClick={selectAllOnPage} className="rounded-lg border border-brand-500/50 bg-brand-600/20 px-3 py-1.5 text-xs font-bold text-brand-300 hover:bg-brand-600/30">
+              ☑️ Sélectionner cette page
+            </button>
+            <button onClick={removeAllOnPage} className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-bold text-zinc-300 hover:bg-zinc-900">
+              Retirer cette page
+            </button>
             <button onClick={selectAllOnlineOnPage} className="rounded-lg bg-emerald-600/20 border border-emerald-500/50 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-600/30">
               ✅ Sélectionner les en ligne de cette page
             </button>
@@ -222,6 +273,14 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
 
       {/* Grille paginée : exactement 12 carreaux visibles */}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 p-2 rounded-xl border border-zinc-800 bg-black/40 min-h-[480px]">
+        {loadState === "loading" && <p className="col-span-full py-20 text-center text-sm text-zinc-400">Chargement du catalogue…</p>}
+        {loadState === "error" && (
+          <div className="col-span-full py-20 text-center text-sm text-red-400" role="alert">
+            <p>{loadError}</p>
+            <button type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)} className="mt-3 underline">Réessayer</button>
+          </div>
+        )}
+        {loadState === "empty" && <p className="col-span-full py-20 text-center text-sm text-zinc-500">Aucune chaîne active dans le catalogue. Vérifiez la synchronisation et l’état des playlists.</p>}
         {paginatedChannels.map((channel) => (
           <ChannelPreviewTile
             key={`${channel.id}-${testTrigger}`}
@@ -237,7 +296,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
             }}
           />
         ))}
-        {paginatedChannels.length === 0 && (
+        {loadState === "success" && paginatedChannels.length === 0 && (
           <p className="col-span-full py-20 text-center text-sm text-zinc-500">Aucune chaîne sur cette page.</p>
         )}
       </div>
@@ -270,7 +329,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
         <button disabled={busy} onClick={save} className="rounded-lg bg-brand-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50 shadow-lg">
           {busy ? "Enregistrement…" : "Enregistrer la sélection"}
         </button>
-        {saved && <span className="text-sm font-semibold text-emerald-400">{saved}</span>}
+        {saved && <span role={saveError ? "alert" : "status"} className={`text-sm font-semibold ${saveError ? "text-red-400" : "text-emerald-400"}`}>{saved}</span>}
       </div>
 
       {/* Modal Plein Écran pour zoomer et écouter le son */}
@@ -308,26 +367,28 @@ function ChannelPreviewTile({
   const videoRef = useRef<HTMLVideoElement>(null);
   const [status, setStatus] = useState<ChannelStatus>("loading");
   const [ticketUrl, setTicketUrl] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [logoFailed, setLogoFailed] = useState(false);
   const hlsRef = useRef<any>(null);
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Charger le ticket proxy sécurisé admin dès le montage du carreau
   useEffect(() => {
     let cancelled = false;
+    setStatus("loading");
+    onStatusChange("loading");
+    setTicketUrl(null);
     (async () => {
       try {
-        const res = await fetch(`/api/admin/stream-proxy?url=${encodeURIComponent(channel.url)}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (!cancelled && data.ticket) {
-            setTicketUrl(data.ticket);
-          }
-        } else {
-          if (!cancelled) {
-            setStatus("offline");
-            onStatusChange("offline");
-          }
+        const res = await fetch(`/api/admin/stream-proxy?url=${encodeURIComponent(channel.url)}`, {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || typeof data.ticket !== "string" || !data.ticket) {
+          throw new Error(data.error ?? "Aperçu indisponible.");
         }
+        if (!cancelled) setTicketUrl(data.ticket);
       } catch {
         if (!cancelled) {
           setStatus("offline");
@@ -338,7 +399,7 @@ function ChannelPreviewTile({
     return () => {
       cancelled = true;
     };
-  }, [channel.url]);
+  }, [channel.url, retry]);
 
   // Initialiser hls.js sur le carreau
   useEffect(() => {
@@ -455,6 +516,13 @@ function ChannelPreviewTile({
           {...({ "webkit-playsinline": "true" } as Record<string, string>)}
           className="w-full h-full object-cover pointer-events-none"
         />
+        {status !== "online" && (
+          <div className="absolute inset-0 flex items-center justify-center bg-zinc-950">
+            {channel.logo && !logoFailed
+              ? <img src={channel.logo} alt="" onError={() => setLogoFailed(true)} className="h-full w-full object-contain p-8" />
+              : <span className="px-4 text-center text-sm font-semibold text-zinc-400">{channel.name}</span>}
+          </div>
+        )}
         <div className="absolute inset-0 bg-black/20 group-hover:bg-transparent transition flex items-center justify-center opacity-0 group-hover:opacity-100">
           <span className="rounded-lg bg-black/70 px-2 py-1 text-[11px] font-bold text-white">🔍 Agrandir</span>
         </div>
@@ -468,7 +536,8 @@ function ChannelPreviewTile({
           <div className="flex gap-2">
             <button
               onClick={() => {
-                setTicketUrl(null);
+                setLogoFailed(false);
+                setRetry((value) => value + 1);
               }}
               className="text-brand-400 hover:underline"
             >

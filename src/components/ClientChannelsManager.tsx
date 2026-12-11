@@ -6,13 +6,17 @@ import VideoPlayer from "./VideoPlayer";
 import { normalizeChannelList } from "@/lib/channel-response";
 
 type ChannelRow = ReturnType<typeof normalizeChannelList>[number];
+type ChannelPack = { id: number; name: string; channels: string[] };
 
 type ChannelStatus = "loading" | "online" | "offline";
 const ITEMS_PER_PAGE = 12; // 3 colonnes x 4 lignes (ou 2 sur mobile)
 
 export default function ClientChannelsManager({ clientId, clientPhone }: { clientId: number; clientPhone: string }) {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
+  const [packs, setPacks] = useState<ChannelPack[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selectedPackId, setSelectedPackId] = useState("");
+  const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [maxChannels, setMaxChannels] = useState<number>(20000);
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
@@ -40,10 +44,10 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
     setLoadError(null);
     (async () => {
       try {
-        const res = await fetch(`/api/clients/${clientId}/channels`, {
-          cache: "no-store",
-          credentials: "same-origin",
-        });
+        const [res, packsRes] = await Promise.all([
+          fetch(`/api/clients/${clientId}/channels`, { cache: "no-store", credentials: "same-origin" }),
+          fetch("/api/groups", { cache: "no-store", credentials: "same-origin" }),
+        ]);
         const contentType = res.headers.get("content-type") ?? "";
         const data = contentType.includes("application/json")
           ? await res.json()
@@ -56,10 +60,15 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
           );
         }
         if (!data) throw new Error("Réponse inattendue du serveur (JSON attendu).");
+        const packsData = packsRes.ok ? await packsRes.json().catch(() => null) : null;
         const nextChannels = normalizeChannelList(data);
         const nextMax = Number(data.maxChannels);
         if (!cancelled) {
           setChannels(nextChannels);
+          setPacks(Array.isArray(packsData?.groups) ? packsData.groups : []);
+          if (!packsRes.ok || !Array.isArray(packsData?.groups)) {
+            setSelectionNotice("Impossible de charger les packs ; la sélection manuelle reste disponible.");
+          }
           setMaxChannels(Number.isFinite(nextMax) && nextMax >= 0 ? nextMax : 20000);
           setSelected(new Set(nextChannels.filter((channel) => channel.allowed).map((channel) => channel.url)));
           setLoadState(nextChannels.length === 0 ? "empty" : "success");
@@ -121,6 +130,8 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   }, [totalPages]);
 
   function toggle(url: string) {
+    setSelectedPackId("");
+    setSelectionNotice(null);
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(url)) {
@@ -136,7 +147,28 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
     });
   }
 
+  function applyPack(packId: string) {
+    setSelectedPackId(packId);
+    setSelectionNotice(null);
+    if (!packId) return;
+    const pack = packs.find((item) => String(item.id) === packId);
+    if (!pack) return;
+    const activeUrls = new Set(channels.map((channel) => channel.url));
+    const urls = [...new Set(pack.channels.filter((url) => activeUrls.has(url)))];
+    if (urls.length > maxChannels) {
+      setSelectionNotice(`Ce pack dépasse le quota du client (${maxChannels} chaînes) ; la sélection n'a pas été modifiée.`);
+      setSelectedPackId("");
+      return;
+    }
+    setSelected(new Set(urls));
+    const unavailableCount = pack.channels.length - urls.length;
+    if (unavailableCount > 0) {
+      setSelectionNotice(`${unavailableCount} chaîne(s) du pack ne sont plus disponibles et n'ont pas été sélectionnées.`);
+    }
+  }
+
   function selectAllOnlineOnPage() {
+    setSelectedPackId("");
     const onlineUrls = paginatedChannels.filter((c) => statuses[c.url] === "online").map((c) => c.url);
     setSelected((prev) => {
       const next = new Set(prev);
@@ -148,6 +180,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   }
 
   function selectAllOnPage() {
+    setSelectedPackId("");
     const pageUrls = [...new Set(paginatedChannels.map((channel) => channel.url))];
     setSelected((prev) => {
       const additions = pageUrls.filter((url) => !prev.has(url));
@@ -160,11 +193,13 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   }
 
   function removeAllOnPage() {
+    setSelectedPackId("");
     const pageUrls = new Set(paginatedChannels.map((channel) => channel.url));
     setSelected((prev) => new Set([...prev].filter((url) => !pageUrls.has(url))));
   }
 
   function removeOfflineOnPage() {
+    setSelectedPackId("");
     const offlineUrls = paginatedChannels.filter((c) => statuses[c.url] === "offline").map((c) => c.url);
     setSelected((prev) => {
       const next = new Set(prev);
@@ -249,6 +284,10 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
       {/* Filtres & Actions en masse */}
       <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4 shadow-xl">
         <div className="flex flex-col gap-2 sm:flex-row">
+          <select className={input} value={selectedPackId} onChange={(event) => applyPack(event.target.value)}>
+            <option value="">Appliquer un pack enregistré…</option>
+            {packs.map((pack) => <option key={pack.id} value={pack.id}>{pack.name} ({pack.channels.length} chaînes)</option>)}
+          </select>
           <input className={input} placeholder="Rechercher une chaîne…" value={search} onChange={(e) => setSearch(e.target.value)} />
           <select className={input} value={group} onChange={(e) => setGroup(e.target.value)}>
             <option value="">Tous les groupes</option>
@@ -260,6 +299,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
             <option value="offline">Statut : Hors service 🔴</option>
           </select>
         </div>
+        {selectionNotice && <p className="text-xs text-amber-300" role="status">{selectionNotice}</p>}
         <div className="flex flex-wrap gap-2 pt-2 border-t border-zinc-800 items-center justify-between">
           <div className="flex flex-wrap gap-2">
             <button onClick={selectAllOnPage} className="rounded-lg border border-brand-500/50 bg-brand-600/20 px-3 py-1.5 text-xs font-bold text-brand-300 hover:bg-brand-600/30">

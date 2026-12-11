@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { signTarget, verifyTarget, type StreamAccess } from "@/lib/stream";
-import { getActiveAppTokenUser, getActiveSessionUser, getUserById } from "@/lib/db";
+import { activeLiveChannelUrl, getActiveAppTokenUser, getActiveSessionUser, getUserById, isChannelAllowedForClient } from "@/lib/db";
 import { streamCorsHeaders } from "@/lib/cors";
 
 export const dynamic = "force-dynamic";
@@ -63,6 +63,12 @@ export async function GET(req: NextRequest) {
   if (!user || (user.role === "client" && user.expires_at && (!Number.isFinite(new Date(user.expires_at).getTime()) || new Date(user.expires_at).getTime() <= Date.now()))) {
     return NextResponse.json({ error: "Compte supprimé ou abonnement expiré" }, { status: 401 });
   }
+  if (user.role === "client") {
+    const liveChannelUrl = await activeLiveChannelUrl(target);
+    if (liveChannelUrl && !(await isChannelAllowedForClient(user.id, liveChannelUrl))) {
+      return NextResponse.json({ error: "Chaîne non autorisée pour ce compte" }, { status: 403 });
+    }
+  }
 
   const range = req.headers.get("range");
   let upstream: Response;
@@ -91,7 +97,8 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const headers = new Headers({ "Cache-Control": "private, max-age=10", ...Object.fromEntries(corsHeaders) });
+  const cacheControl = user.role === "client" ? "private, no-store" : "private, max-age=10";
+  const headers = new Headers({ "Cache-Control": cacheControl, ...Object.fromEntries(corsHeaders) });
   for (const h of ["content-type", "content-range", "accept-ranges"]) {
     const v = upstream.headers.get(h);
     if (v) headers.set(h, v);

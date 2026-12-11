@@ -1047,6 +1047,23 @@ export async function isChannelAllowedForClient(clientId: number, url: string): 
   const r = await q(`SELECT 1 AS ok FROM client_channels WHERE client_id = ? AND channel_url = ?`, [clientId, url]);
   return r.length > 0;
 }
+export async function activeLiveChannelUrl(url: string): Promise<string | null> {
+  await ensureDb();
+  const candidates = new Set([url]);
+  if (/\.m3u8(?=\?|$)/i.test(url)) {
+    candidates.add(url.replace(/\.m3u8(?=\?|$)/i, ".ts"));
+    candidates.add(url.replace(/\.m3u8(?=\?|$)/i, ""));
+  } else if (/\.ts(?=\?|$)/i.test(url)) {
+    candidates.add(url.replace(/\.ts(?=\?|$)/i, ".m3u8"));
+  }
+  const values = [...candidates];
+  const rows = await q(
+    `SELECT pc.url FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id
+     WHERE p.active = 1 AND pc.url IN (${values.map(() => "?").join(", ")}) LIMIT 1`,
+    values
+  );
+  return rows[0] ? String(rows[0].url) : null;
+}
 export async function listAllChannelsFlat() {
   await ensureDb();
   const rows = await q(

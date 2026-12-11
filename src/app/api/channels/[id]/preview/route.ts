@@ -18,7 +18,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
   const proto = ((await headers()).get("x-forwarded-proto") ?? "").split(",")[0].trim();
   const playback = toPlaybackUrl(channel.url, channel.kind);
-  const url = needsRelay(playback, proto === "https")
+  const url = user.role === "client" || needsRelay(playback, proto === "https")
     ? signTarget(playback, { userId: user.id, sessionJti: user.jti })
     : playback;
   return NextResponse.json({ url, kind: channel.kind }, { headers: { "Cache-Control": "no-store" } });

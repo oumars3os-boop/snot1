@@ -87,6 +87,8 @@ export default function ClientsManager() {
   const [selectedGroupId, setSelectedGroupId] = useState("");
   const [selectedChannelUrls, setSelectedChannelUrls] = useState<string[]>([]);
   const [channelSearch, setChannelSearch] = useState("");
+  const [channelGroup, setChannelGroup] = useState("");
+  const [channelPage, setChannelPage] = useState(1);
   const [resourceError, setResourceError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -133,6 +135,22 @@ export default function ClientsManager() {
     setSelectedChannelUrls((current) => current.includes(url)
       ? current.filter((value) => value !== url)
       : [...current, url]);
+  }
+  const channelGroups = [...new Set(channels.map((channel) => channel.group).filter((value): value is string => Boolean(value)))].sort();
+  const matchingChannels = channels.filter((channel) =>
+    (!channelGroup || channel.group === channelGroup) &&
+    (!channelSearch.trim() || `${channel.name} ${channel.group ?? ""}`.toLowerCase().includes(channelSearch.trim().toLowerCase()))
+  );
+  const channelsPerPage = 100;
+  const channelPages = Math.max(1, Math.ceil(matchingChannels.length / channelsPerPage));
+  const channelMatches = matchingChannels.slice((channelPage - 1) * channelsPerPage, channelPage * channelsPerPage);
+  function selectChannelPage() {
+    const pageUrls = channelMatches.map((channel) => channel.url);
+    setSelectedChannelUrls((current) => [...new Set([...current, ...pageUrls])]);
+  }
+  function removeChannelPage() {
+    const pageUrls = new Set(channelMatches.map((channel) => channel.url));
+    setSelectedChannelUrls((current) => current.filter((url) => !pageUrls.has(url)));
   }
   async function remove(id: number) {
     const res = await fetch(`/api/clients/${id}`, { method: "DELETE" });
@@ -181,9 +199,6 @@ export default function ClientsManager() {
   }
 
   const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-brand-500";
-  const channelMatches = channelSearch.trim()
-    ? channels.filter((channel) => `${channel.name} ${channel.group ?? ""}`.toLowerCase().includes(channelSearch.trim().toLowerCase())).slice(0, 100)
-    : channels.filter((channel) => selectedChannelUrls.includes(channel.url)).slice(0, 100);
   return (
     <div className="space-y-6">
       <form onSubmit={add} className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 space-y-3">
@@ -208,16 +223,28 @@ export default function ClientsManager() {
           <p className="text-xs text-zinc-400">
             {selectedChannelUrls.length} chaîne(s) présélectionnée(s). Vous pouvez modifier la sélection avant d'enregistrer.
           </p>
-          <input
-            className={input}
-            placeholder="Rechercher une chaîne ou un groupe"
-            value={channelSearch}
-            onChange={(e) => setChannelSearch(e.target.value)}
-          />
-          <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-zinc-800 p-2">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              className={input}
+              placeholder="Rechercher une chaîne ou un groupe"
+              value={channelSearch}
+              onChange={(e) => { setChannelSearch(e.target.value); setChannelPage(1); }}
+            />
+            <select className={input} value={channelGroup} onChange={(e) => { setChannelGroup(e.target.value); setChannelPage(1); }}>
+              <option value="">Tous les groupes du catalogue</option>
+              {channelGroups.map((group) => <option key={group} value={group}>{group}</option>)}
+            </select>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+            <span>{matchingChannels.length} chaîne(s) dans le catalogue · page {channelPage}/{channelPages}</span>
+            <div className="flex gap-2">
+              <button type="button" className="rounded border border-zinc-700 px-2 py-1 hover:bg-zinc-900" onClick={selectChannelPage}>Sélectionner la page</button>
+              <button type="button" className="rounded border border-zinc-700 px-2 py-1 hover:bg-zinc-900" onClick={removeChannelPage}>Retirer la page</button>
+            </div>
+          </div>
+          <div className="max-h-72 space-y-1 overflow-y-auto rounded-lg border border-zinc-800 p-2">
             {resourceError && <p className="text-xs text-red-400">{resourceError}</p>}
             {!resourceError && channels.length === 0 && <p className="text-xs text-zinc-500">Chargement des chaînes…</p>}
-            {!channelSearch && selectedChannelUrls.length === 0 && <p className="text-xs text-zinc-500">Choisissez un pack ou recherchez une chaîne à ajouter.</p>}
             {channelMatches.map((channel) => (
               <label key={channel.url} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-900">
                 <input
@@ -230,9 +257,12 @@ export default function ClientsManager() {
                 {channel.group && <span className="max-w-32 truncate text-zinc-500">{channel.group}</span>}
               </label>
             ))}
-            {channelMatches.length === 100 && <p className="p-2 text-xs text-zinc-500">Affichage limité aux 100 premiers résultats. Précisez votre recherche.</p>}
-            {channelSearch && channelMatches.length === 0 && <p className="p-2 text-xs text-zinc-500">Aucune chaîne trouvée.</p>}
+            {channels.length > 0 && channelMatches.length === 0 && <p className="p-2 text-xs text-zinc-500">Aucune chaîne ne correspond à ces filtres.</p>}
           </div>
+          {channelPages > 1 && <div className="flex items-center justify-between text-xs text-zinc-400">
+            <button type="button" disabled={channelPage <= 1} className="rounded border border-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => setChannelPage((page) => page - 1)}>← Précédent</button>
+            <button type="button" disabled={channelPage >= channelPages} className="rounded border border-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => setChannelPage((page) => page + 1)}>Suivant →</button>
+          </div>}
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <select disabled={isTest24h} className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none text-zinc-300 disabled:opacity-40" value={months} onChange={(e) => setMonths(Number(e.target.value))}>

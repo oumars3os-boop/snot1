@@ -20,8 +20,8 @@ const pageOf = (o: PageOpts, total: number, defaultLimit = PAGE_SIZE) => {
   const pages = Math.max(1, Math.ceil(total / limit));
   return { page: Math.min(Math.max(1, Math.floor(o.page || 1)), pages), pages };
 };
-// Catalogue individuel pour tous les utilisateurs (clients ET administrateurs).
-const clientId = (u: U) => (u ? u.id : null);
+// Seuls les comptes clients sont filtrés par leurs autorisations explicites.
+const clientId = (u: U) => u?.role === "admin" ? null : u?.role === "client" ? u.id : -1;
 
 /** Chaînes visibles (recherche, groupe, pagination faits en base : rapide même avec 20 000 chaînes). */
 export async function pageChannels(user: U, o: PageOpts): Promise<PageResult<ChannelLite>> {

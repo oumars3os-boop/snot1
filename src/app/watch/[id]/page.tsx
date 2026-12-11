@@ -19,7 +19,7 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
 
   const proto = ((await headers()).get("x-forwarded-proto") ?? "").split(",")[0].trim();
   const playback = toPlaybackUrl(resolved.url, resolved.kind);
-  const playUrl = needsRelay(playback, proto === "https")
+  const playUrl = user.role === "client" || needsRelay(playback, proto === "https")
     ? signTarget(playback, { userId: user.id, sessionJti: user.jti })
     : playback;
   return (

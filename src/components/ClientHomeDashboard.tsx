@@ -32,8 +32,8 @@ export default function ClientHomeDashboard() {
       }
     } catch {}
 
-    setCountdown(3);
-    let count = 3;
+    setCountdown(1);
+    let count = 1;
     timerRef.current = setInterval(() => {
       count -= 1;
       if (count <= 0) {
@@ -91,23 +91,6 @@ export default function ClientHomeDashboard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={async () => {
-              cancelTimer();
-              try {
-                const res = await fetch("/api/client/vlc-token");
-                if (res.ok) {
-                  const data = await res.json();
-                  window.open(data.playlistUrl, "_blank");
-                }
-              } catch {
-                alert("Erreur lors du téléchargement de la playlist.");
-              }
-            }}
-            className="flex items-center gap-2 rounded-xl bg-orange-600/20 border border-orange-500/50 px-4 py-2 text-xs font-bold text-orange-300 hover:bg-orange-600/30 transition"
-          >
-            📙 Télécharger ma playlist VLC (.m3u)
-          </button>
           <div className="rounded-xl bg-zinc-900 border border-zinc-800 px-4 py-2 text-xs font-mono font-semibold text-zinc-400">
             MAC: {macAddr}
           </div>

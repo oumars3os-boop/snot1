@@ -8,7 +8,6 @@ export interface StreamAccess {
   userId: number;
   sessionJti?: string;
   appTokenHash?: string;
-  vlcTokenHash?: string;
 }
 
 function mac(data: string): string {
@@ -42,7 +41,7 @@ function same(a: string, b: string): boolean {
 export function signTarget(url: string, access: StreamAccess): string {
   const u = new URL(url);
   if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("Protocole non pris en charge");
-  const credentials = [access.sessionJti, access.appTokenHash, access.vlcTokenHash].filter(Boolean);
+  const credentials = [access.sessionJti, access.appTokenHash].filter(Boolean);
   if (!Number.isSafeInteger(access.userId) || access.userId < 1 || credentials.length !== 1) {
     throw new Error("Contexte de compte ou session invalide.");
   }
@@ -50,15 +49,13 @@ export function signTarget(url: string, access: StreamAccess): string {
   const uid = String(access.userId);
   const jti = access.sessionJti ?? "";
   const appTokenHash = access.appTokenHash ?? "";
-  const vlcTokenHash = access.vlcTokenHash ?? "";
   const encryptedUrl = encryptTarget(u.toString());
-  const signedData = `${e}.${encryptedUrl}.${uid}.${jti}.${appTokenHash}.${vlcTokenHash}`;
+  const signedData = `${e}.${encryptedUrl}.${uid}.${jti}.${appTokenHash}`;
   const signature = mac(signedData);
   const params = new URLSearchParams({ u: encryptedUrl, e: String(e), s: signature });
   if (uid) params.set("uid", uid);
   if (jti) params.set("jti", jti);
   if (appTokenHash) params.set("ath", appTokenHash);
-  if (vlcTokenHash) params.set("vth", vlcTokenHash);
   return `/api/stream?${params}`;
 }
 
@@ -68,18 +65,17 @@ export function verifyTarget(
   s: string | null,
   userIdParam: string | null,
   sessionJti: string | null,
-  appTokenHash: string | null,
-  vlcTokenHash: string | null
+  appTokenHash: string | null
 ): { url: string; access: StreamAccess } | null {
   if (!u || !e || !s) return null;
   const exp = Number(e);
   if (!Number.isFinite(exp) || exp < Date.now() / 1000) return null;
   const userId = userIdParam === null ? undefined : Number(userIdParam);
-  const credentials = [sessionJti, appTokenHash, vlcTokenHash].filter(Boolean);
+  const credentials = [sessionJti, appTokenHash].filter(Boolean);
   if (!Number.isSafeInteger(userId) || userId! < 1 || credentials.length !== 1) return null;
   if (sessionJti !== null && !sessionJti.trim()) return null;
-  if ((appTokenHash || vlcTokenHash) && !/^[a-f0-9]{64}$/i.test(appTokenHash ?? vlcTokenHash ?? "")) return null;
-  const signatureData = `${exp}.${u}.${userId}.${sessionJti ?? ""}.${appTokenHash ?? ""}.${vlcTokenHash ?? ""}`;
+  if (appTokenHash && !/^[a-f0-9]{64}$/i.test(appTokenHash)) return null;
+  const signatureData = `${exp}.${u}.${userId}.${sessionJti ?? ""}.${appTokenHash ?? ""}`;
   if (!same(mac(signatureData), s)) return null;
   const targetUrl = decryptTarget(u);
   if (!targetUrl) return null;
@@ -92,7 +88,6 @@ export function verifyTarget(
             userId: userId!,
             sessionJti: sessionJti ?? undefined,
             appTokenHash: appTokenHash ?? undefined,
-            vlcTokenHash: vlcTokenHash ?? undefined,
           },
         }
       : null;

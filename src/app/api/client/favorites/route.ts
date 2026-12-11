@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { getClientFavoriteUrls, toggleClientFavorite, getChannelRow } from "@/lib/db";
+import { getClientFavoriteIds, getClientFavoriteUrls, toggleClientFavorite, getChannelRow } from "@/lib/db";
 import { emitRealtimeEvent } from "@/lib/realtime";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,8 @@ export async function GET() {
   }
 
   const data = await getClientFavoriteUrls(user.id);
-  return NextResponse.json({ isCustomized: data.isCustomized, urls: data.urls });
+  const ids = await getClientFavoriteIds(user.id);
+  return NextResponse.json({ isCustomized: data.isCustomized, urls: data.urls, ids });
 }
 
 export async function PUT(req: NextRequest) {
@@ -37,7 +38,8 @@ export async function PUT(req: NextRequest) {
   try {
     const res = await toggleClientFavorite(user.id, channelUrl);
     emitRealtimeEvent({ type: "channel_update", userId: user.id });
-    return NextResponse.json({ ok: true, isFav: res.isFav, isCustomized: res.isCustomized, urls: res.urls });
+    const ids = await getClientFavoriteIds(user.id);
+    return NextResponse.json({ ok: true, isFav: res.isFav, isCustomized: res.isCustomized, urls: res.urls, ids });
   } catch (e: any) {
     return NextResponse.json({ error: e.message ?? "Chaîne non autorisée" }, { status: 403 });
   }

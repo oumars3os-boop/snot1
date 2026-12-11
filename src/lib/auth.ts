@@ -28,7 +28,7 @@ export async function signSessionToken(user: { id: number; role: string }, jti: 
     .setExpirationTime("30d")
     .sign(authSecret());
 }
-export interface AuthedUser { id: number; phone: string; role: "admin" | "client"; jti: string; }
+export interface AuthedUser { id: number; phone: string; role: "admin" | "client"; jti: string; expiresAt: string | null; }
 
 // Mis en cache pour la durée d'une requête : une seule vérification en base même si plusieurs composants l'appellent.
 export const getCurrentUser = cache(async (): Promise<AuthedUser | null> => {
@@ -46,7 +46,7 @@ export const getCurrentUser = cache(async (): Promise<AuthedUser | null> => {
       const expiry = new Date(user.expires_at).getTime();
       if (!Number.isFinite(expiry) || expiry <= Date.now()) return null;
     }
-    return { id: user.id, phone: user.phone, role: user.role, jti };
+    return { id: user.id, phone: user.phone, role: user.role, jti, expiresAt: user.expires_at };
   } catch {
     return null;
   }

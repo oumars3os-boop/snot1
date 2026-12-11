@@ -31,7 +31,18 @@ export default async function Header({ user }: { user?: AuthedUser | null }) {
         <nav className="ml-4 hidden items-center gap-1 md:flex">
           {items.map((it) => <Link key={it.href} href={it.href} className={link}>{it.label}</Link>)}
         </nav>
-        {user && <div className="ml-auto"><LogoutButton /></div>}
+        {user && (
+          <div className="ml-auto flex items-center gap-3">
+            {user.role === "client" && (
+              <span className="max-w-[9rem] truncate rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 text-[10px] font-semibold text-emerald-200 sm:max-w-none sm:px-3 sm:text-xs">
+                {user.expiresAt
+                  ? `Expire le ${new Date(user.expiresAt).toLocaleDateString("fr-FR")}`
+                  : "Abonnement actif"}
+              </span>
+            )}
+            <LogoutButton />
+          </div>
+        )}
       </div>
       <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pb-2 md:hidden">
         {items.map((it) => <Link key={it.href} href={it.href} className={link}>{it.label}</Link>)}

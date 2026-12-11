@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHash } from "crypto";
 import { signTarget, verifyTarget, type StreamAccess } from "@/lib/stream";
 import { getActiveAppTokenUser, getActiveSessionUser, getUserById } from "@/lib/db";
 
@@ -58,21 +57,15 @@ export async function OPTIONS() {
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const verified = verifyTarget(
-    sp.get("u"), sp.get("e"), sp.get("s"), sp.get("uid"), sp.get("jti"), sp.get("ath"), sp.get("vth")
+    sp.get("u"), sp.get("e"), sp.get("s"), sp.get("uid"), sp.get("jti"), sp.get("ath")
   );
   if (!verified) return NextResponse.json({ error: "Lien de lecture invalide ou expiré" }, { status: 403 });
   const { url: target, access } = verified;
   const user = access.sessionJti
     ? await getActiveSessionUser(access.sessionJti, access.userId)
-    : access.appTokenHash
-      ? (await getActiveAppTokenUser(access.appTokenHash))?.id === access.userId
-        ? await getUserById(access.userId)
-        : null
-      : await getUserById(access.userId);
-  if (access.vlcTokenHash && (!user?.vlc_token
-    || createHash("sha256").update(user.vlc_token).digest("hex") !== access.vlcTokenHash)) {
-    return NextResponse.json({ error: "Jeton VLC révoqué" }, { status: 401 });
-  }
+    : access.appTokenHash && (await getActiveAppTokenUser(access.appTokenHash))?.id === access.userId
+      ? await getUserById(access.userId)
+      : null;
   if (!user || (user.role === "client" && user.expires_at && (!Number.isFinite(new Date(user.expires_at).getTime()) || new Date(user.expires_at).getTime() <= Date.now()))) {
     return NextResponse.json({ error: "Compte supprimé ou abonnement expiré" }, { status: 401 });
   }

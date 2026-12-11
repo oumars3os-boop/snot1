@@ -9,43 +9,54 @@ import ChannelCard from "./ChannelCard";
 export default function ClientChannelsView({ items }: { items: ChannelLite[] }) {
   const router = useRouter();
   const [tab, setTab] = useState<"favorites" | "all">("favorites");
-  const [favIds, setFavIds] = useState<string[]>([]);
+  const [favIds, setFavIds] = useState<string[]>(() => items.map((channel) => channel.id));
+  const [favoritesLoaded, setFavoritesLoaded] = useState(false);
   const [lastWatchedId, setLastWatchedId] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-  function loadFavs() {
+  async function loadFavs() {
+    let cachedIds: string[] | null = null;
     try {
-      const favs: string[] = JSON.parse(localStorage.getItem("snot_favs") || "[]");
+      const cached = localStorage.getItem("snot_favs");
+      if (cached) cachedIds = JSON.parse(cached);
       const last = localStorage.getItem("snot_last_watched");
-      setFavIds(favs);
       setLastWatchedId(last);
-      if (favs.length === 0 && !localStorage.getItem("snot_tab_chosen")) {
-        setTab("all");
-      }
-    } catch {
-      setTab("all");
+    } catch {}
+
+    setFavIds(cachedIds ?? items.map((channel) => channel.id));
+    try {
+      const res = await fetch("/api/client/favorites");
+      if (!res.ok) throw new Error("Impossible de charger les favoris.");
+      const data = await res.json();
+      const ids: string[] = Array.isArray(data.ids) ? data.ids : [];
+      setFavIds(ids);
+      localStorage.setItem("snot_favs", JSON.stringify(ids));
+    } catch (error) {
+      console.error("Impossible de synchroniser les favoris.", error);
+    } finally {
+      setFavoritesLoaded(true);
     }
   }
 
   useEffect(() => {
-    loadFavs();
-    const handleUpdate = (e: any) => {
-      if (e?.detail) setFavIds(e.detail);
-      else loadFavs();
+    void loadFavs();
+    const handleUpdate = (e: Event) => {
+      const ids = (e as CustomEvent<unknown>).detail;
+      if (Array.isArray(ids)) setFavIds(ids.filter((id): id is string => typeof id === "string"));
     };
     window.addEventListener("snot_favs_updated", handleUpdate);
     return () => window.removeEventListener("snot_favs_updated", handleUpdate);
-  }, []);
+  }, [items]);
 
   const favoriteChannels = items.filter((c) => favIds.includes(c.id));
-  const autoPlayChannel = favoriteChannels.find((c) => c.id === lastWatchedId) || favoriteChannels[0] || (items.find((c) => c.id === lastWatchedId) || items[0]);
+  const autoPlayChannel = favoriteChannels.find((c) => c.id === lastWatchedId) || favoriteChannels[0];
 
   // Compte à rebours automatique 3 -> 2 -> 1 déclenché UNIQUEMENT sur l'option "Favoris" à chaque entrée
   useEffect(() => {
     try {
       const returned = sessionStorage.getItem("snot_returned_menu");
-      if (returned || tab !== "favorites" || !autoPlayChannel) {
+      if (returned || !favoritesLoaded || tab !== "favorites" || !autoPlayChannel) {
         if (timerRef.current) clearInterval(timerRef.current);
         setCountdown(null);
         return;
@@ -54,8 +65,8 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
       // Ignorer
     }
 
-    setCountdown(3);
-    let count = 3;
+    setCountdown(1);
+    let count = 1;
     timerRef.current = setInterval(() => {
       count -= 1;
       if (count <= 0) {
@@ -70,7 +81,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [tab, autoPlayChannel, router]);
+  }, [tab, autoPlayChannel, favoritesLoaded, router]);
 
   function cancelTimer() {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -143,13 +154,13 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
             <p className="text-xs sm:text-sm text-zinc-400">
               {countdown !== null && countdown > 0
                 ? `⏳ Lancement automatique en cours... (${countdown}s)`
-                : "Cliquez sur ⭐ sur n'importe quelle chaîne pour l'ajouter ou la retirer."}
+                : "Maintenez OK pendant 1 seconde sur une chaîne pour gérer vos favoris."}
             </p>
           </div>
 
           {favoriteChannels.length === 0 ? (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-10 text-center space-y-4">
-              <p className="text-base text-zinc-400">Aucun favori. Maintenez une chaîne 1 seconde pour l'ajouter.</p>
+              <p className="text-base text-zinc-400">Aucun favori. Maintenez OK une seconde sur une chaîne pour l'ajouter.</p>
               <button
                 onClick={() => selectTab("all")}
                 className="rounded-xl bg-brand-600 px-6 py-3 text-sm font-semibold text-white hover:bg-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500"
@@ -161,7 +172,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
               {favoriteChannels.map((c) => (
                 <div key={c.id} onClick={cancelTimer}>
-                  <ChannelCard channel={c} />
+                  <ChannelCard channel={c} isFavorite={favIds.includes(c.id)} />
                 </div>
               ))}
             </div>
@@ -174,7 +185,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
         <section className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h2 className="text-xl font-bold text-white">Mes chaînes assignées</h2>
-            <p className="text-xs sm:text-sm text-zinc-400">Cochez l'étoile ⭐ pour ajouter à vos favoris en temps réel</p>
+            <p className="text-xs sm:text-sm text-zinc-400">Maintenez OK une seconde pour ajouter ou retirer une chaîne des favoris.</p>
           </div>
 
           {items.length === 0 ? (
@@ -185,7 +196,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
               {items.map((c) => (
                 <div key={c.id} onClick={cancelTimer}>
-                  <ChannelCard channel={c} />
+                  <ChannelCard channel={c} isFavorite={favIds.includes(c.id)} />
                 </div>
               ))}
             </div>

@@ -59,8 +59,8 @@ export function getHostMode(hostHeader: string | null | undefined, env: HostEnv)
   return "any";
 }
 
-export const ADMIN_PAGE_PREFIXES = ["/playlists", "/sessions", "/clients"];
-export const ADMIN_API_PREFIXES = ["/api/playlists", "/api/sessions", "/api/clients"];
+export const ADMIN_PAGE_PREFIXES = ["/playlists", "/programs", "/sessions", "/clients"];
+export const ADMIN_API_PREFIXES = ["/api/playlists", "/api/programs", "/api/groups", "/api/sessions", "/api/clients"];
 export const CLIENT_PAGE_PREFIXES = ["/movies", "/series", "/watch"];
 export const CLIENT_API_PREFIXES = ["/api/channels", "/api/vod", "/api/series"];
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { signTarget, verifyTarget, type StreamAccess } from "@/lib/stream";
 import { getActiveAppTokenUser, getActiveSessionUser, getUserById } from "@/lib/db";
+import { streamCorsHeaders } from "@/lib/cors";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -43,15 +44,8 @@ async function fetchUpstreamWithRetry(target: string, range: string | null, sign
   });
 }
 
-export async function OPTIONS() {
-  return new NextResponse(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
-      "Access-Control-Allow-Headers": "Range, Content-Type",
-    },
-  });
+export async function OPTIONS(req: NextRequest) {
+  return new NextResponse(null, { status: 204, headers: streamCorsHeaders(req) });
 }
 
 export async function GET(req: NextRequest) {
@@ -85,23 +79,19 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const corsHeaders = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Range, Content-Type",
-    "X-Powered-By": "",
-  };
+  const corsHeaders = streamCorsHeaders(req);
+  corsHeaders.set("X-Powered-By", "");
 
   const ctype = upstream.headers.get("content-type");
   if (isManifest(upstream.url || target, ctype)) {
     const body = rewriteManifest(await upstream.text(), upstream.url || target, access);
     return new Response(body, {
       status: 200,
-      headers: { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "private, max-age=2, no-store", ...corsHeaders },
+      headers: new Headers({ "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "private, max-age=2, no-store", ...Object.fromEntries(corsHeaders) }),
     });
   }
 
-  const headers = new Headers({ "Cache-Control": "private, max-age=10", ...corsHeaders });
+  const headers = new Headers({ "Cache-Control": "private, max-age=10", ...Object.fromEntries(corsHeaders) });
   for (const h of ["content-type", "content-range", "accept-ranges"]) {
     const v = upstream.headers.get(h);
     if (v) headers.set(h, v);

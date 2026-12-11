@@ -28,8 +28,14 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     );
   } catch (error) {
     console.error("Impossible de charger le catalogue du client.", error);
+    const detail = error instanceof Error ? error.message : String(error);
+    const unauthorizedDatabase = /\b401\b|unauthorized/i.test(detail);
     return NextResponse.json(
-      { error: "Erreur serveur lors du chargement du catalogue client." },
+      {
+        error: unauthorizedDatabase
+          ? "La base distante refuse l'accès (HTTP 401). Vérifiez que TURSO_AUTH_TOKEN ou LIBSQL_AUTH_TOKEN correspond à TURSO_DATABASE_URL ou LIBSQL_URL dans l'environnement du serveur."
+          : "Erreur serveur lors du chargement du catalogue client.",
+      },
       { status: 500, headers: { "Cache-Control": "no-store" } }
     );
   }

@@ -1,10 +1,28 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 
-export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { url: string; poster?: string; hls?: boolean; ext?: string }) {
+export default function VideoPlayer({
+  url,
+  poster,
+  hls: isHls = false,
+  ext,
+  muted = false,
+  compact = false,
+  nativePlayback = true,
+}: {
+  url: string;
+  poster?: string;
+  hls?: boolean;
+  ext?: string;
+  muted?: boolean;
+  compact?: boolean;
+  nativePlayback?: boolean;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [hasPlayed, setHasPlayed] = useState(false);
+  const hasPlayedRef = useRef(false);
 
   // Empêcher la pause sur les chaînes en direct (comportement de vraie TV)
   useEffect(() => {
@@ -22,10 +40,12 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     if (!video) return;
     setLoading(true);
     setError(null);
+    setHasPlayed(false);
+    hasPlayedRef.current = false;
 
-    // Son actif automatiquement à 100% et non muet dès l'entrée dans le film/flux
-    video.muted = false;
-    video.volume = 1.0;
+    video.muted = muted;
+    video.defaultMuted = muted;
+    video.volume = muted ? 0 : 1;
 
     let hls: any = null;
     let cancelled = false;
@@ -33,54 +53,59 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     let mediaRetries = 0;
     let stopNativePlayer: (() => Promise<void>) | null = null;
     let removeNativeListener: (() => Promise<void>) | null = null;
-    let watchdogInterval: NodeJS.Timeout | null = null;
-    let refreshInterval: NodeJS.Timeout | null = null;
-    let reloadTimeout: NodeJS.Timeout | null = null;
+    let retryTimeout: NodeJS.Timeout | null = null;
+    let autoplayMuted = false;
 
-    const forcePlayWithSound = () => {
-      video.muted = false;
-      video.volume = 1.0;
+    const startPlayback = () => {
+      if (!muted && !autoplayMuted) {
+        video.muted = false;
+        video.volume = 1;
+      }
       const p = video.play();
       if (p !== undefined) {
-        p.catch((err) => {
-          console.warn("Autoplay audio restriction:", err);
-          // Sur Box Android TV / Décodeur / App native : pas de restriction autoplay.
-          // Sur navigateur web standard : tentative de relance avec son actif.
-          video.muted = false;
-          video.volume = 1.0;
-          video.play().catch(() => {});
+        p.catch(() => {
+          if (!muted && !autoplayMuted) {
+            autoplayMuted = true;
+            video.muted = true;
+            video.volume = 0;
+            video.play().catch(() => {
+              if (!cancelled) setError("Lecture bloquée par le navigateur. Touchez l'écran pour démarrer.");
+            });
+          } else if (!cancelled) {
+            setError("Lecture bloquée par le navigateur. Touchez l'écran pour démarrer.");
+          }
         });
       }
     };
 
-    // Détection de flux protégé par DRM (chiffrement)
     const handleEncrypted = () => {
-      setError("Cette chaîne est protégée par un DRM et ne peut pas être lue.");
+      setError("Cette vidéo nécessite une licence DRM autorisée par son fournisseur.");
       setLoading(false);
     };
     video.addEventListener("encrypted", handleEncrypted);
 
-    // Système de rechargement anti-cache forcé si le chargement dépasse 5 secondes (anti-écran noir)
-    reloadTimeout = setTimeout(() => {
-      if (video && video.readyState < 2 && !cancelled && !error) {
-        const sep = url.includes("?") ? "&" : "?";
-        const antiCacheUrl = `${url}${sep}t=${Date.now()}`;
-        if (hls) {
-          hls.loadSource(antiCacheUrl);
-        } else {
-          video.src = antiCacheUrl;
-          forcePlayWithSound();
-        }
+    const unmuteAfterInteraction = () => {
+      if (muted || !autoplayMuted) return;
+      video.muted = false;
+      video.volume = 1;
+      const p = video.play();
+      if (p) {
+        p.then(() => {
+          autoplayMuted = false;
+        }).catch(() => {
+          video.muted = true;
+          video.volume = 0;
+        });
+      } else {
+        autoplayMuted = false;
       }
-    }, 5000);
+    };
+    window.addEventListener("pointerdown", unmuteAfterInteraction);
+    window.addEventListener("keydown", unmuteAfterInteraction);
 
     const initPlayer = async () => {
       const { Capacitor } = await import("@capacitor/core");
-      if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
-        if (reloadTimeout) {
-          clearTimeout(reloadTimeout);
-          reloadTimeout = null;
-        }
+      if (nativePlayback && Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
         const { VlcPlayer } = await import("@/lib/vlcNative");
         const listener = await VlcPlayer.addListener("closed", () => setLoading(false));
         removeNativeListener = () => listener.remove();
@@ -90,6 +115,8 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
           return;
         }
         await VlcPlayer.play({ url: new URL(url, window.location.origin).toString() });
+        hasPlayedRef.current = true;
+        setHasPlayed(true);
         setLoading(false);
         return;
       }
@@ -99,7 +126,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       const isM3u8 = isHls || /\.m3u8(?:[?#]|$)/i.test(url);
       if (!isM3u8) {
         video.src = url;
-        forcePlayWithSound();
+        startPlayback();
         return;
       }
 
@@ -109,7 +136,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       if (!Hls.isSupported()) {
         if (video.canPlayType("application/vnd.apple.mpegurl")) {
           video.src = url;
-          forcePlayWithSound();
+          startPlayback();
         } else {
           setError("Ce navigateur ne prend pas en charge la lecture HLS.");
           setLoading(false);
@@ -127,30 +154,36 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         maxBufferSize: 35 * 1000 * 1000,
         backBufferLength: 10,
         highBufferWatchdogPeriod: 1,
-        manifestLoadingTimeOut: 10000,
-        manifestLoadingMaxRetry: 10,
-        levelLoadingMaxRetry: 10,
-        fragLoadingTimeOut: 12000,
-        fragLoadingMaxRetry: 10,
+        manifestLoadingTimeOut: 12000,
+        manifestLoadingMaxRetry: 8,
+        levelLoadingMaxRetry: 8,
+        fragLoadingTimeOut: 15000,
+        fragLoadingMaxRetry: 8,
       });
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        setLoading(false);
-        forcePlayWithSound();
+        startPlayback();
       });
 
       hls.on(Hls.Events.FRAG_LOADED, () => {
         setLoading(false);
+        setError(null);
       });
 
       hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
         if (!data?.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 2) {
-          netRetries++;
-          hls.startLoad();
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          netRetries += 1;
+          setError("Connexion interrompue, reconnexion au flux…");
+          setLoading(false);
+          if (retryTimeout) clearTimeout(retryTimeout);
+          const delay = Math.min(15000, 1000 * 2 ** Math.min(netRetries - 1, 4));
+          retryTimeout = setTimeout(() => {
+            if (!cancelled && hls) hls.startLoad();
+          }, delay);
           return;
         }
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 3) {
           mediaRetries++;
           hls.recoverMediaError();
           return;
@@ -165,41 +198,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
 
       hls.loadSource(url);
       hls.attachMedia(video);
-
-      // Actualisation forcée en arrière-plan toutes les 5 secondes
-      refreshInterval = setInterval(() => {
-        if (hls && !cancelled) {
-          try { hls.startLoad(); } catch {}
-        }
-      }, 5000);
-
-      // Watchdog anti-freeze
-      let lastTime = 0;
-      let stuckCount = 0;
-      watchdogInterval = setInterval(() => {
-        if (!video || video.paused || video.ended) {
-          if (isHls && video && video.paused && !cancelled) {
-            video.play().catch(() => {});
-          }
-          return;
-        }
-        if (video.currentTime === lastTime) {
-          stuckCount++;
-          if (stuckCount >= 2) {
-            stuckCount = 0;
-            if (hls) {
-              hls.recoverMediaError();
-              hls.startLoad();
-            } else {
-              video.load();
-              forcePlayWithSound();
-            }
-          }
-        } else {
-          stuckCount = 0;
-          lastTime = video.currentTime;
-        }
-      }, 1000);
     };
 
     void initPlayer().catch((cause: unknown) => {
@@ -208,7 +206,16 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       setLoading(false);
     });
 
-    const handlePlaying = () => setLoading(false);
+    const handlePlaying = () => {
+      hasPlayedRef.current = true;
+      setHasPlayed(true);
+      if (!poster) video.removeAttribute("poster");
+      setLoading(false);
+      setError(null);
+    };
+    const handleWaiting = () => {
+      if (!hasPlayedRef.current) setLoading(true);
+    };
     const handleMediaError = () => {
       if (!video.error) return;
       const message = video.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
@@ -218,27 +225,42 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
       setLoading(false);
     };
     video.addEventListener("playing", handlePlaying);
+    video.addEventListener("waiting", handleWaiting);
     video.addEventListener("error", handleMediaError);
 
     return () => {
       cancelled = true;
+      if (!compact && hasPlayedRef.current && video.videoWidth > 0 && video.videoHeight > 0) {
+        try {
+          const scale = Math.min(1, 640 / video.videoWidth);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(video.videoWidth * scale);
+          canvas.height = Math.round(video.videoHeight * scale);
+          const context = canvas.getContext("2d");
+          context?.drawImage(video, 0, 0, canvas.width, canvas.height);
+          if (context) video.poster = canvas.toDataURL("image/jpeg", 0.7);
+        } catch (error) {
+          console.debug("Impossible de conserver la dernière image du flux.", error);
+        }
+      }
       if (removeNativeListener) void removeNativeListener();
       if (stopNativePlayer) void stopNativePlayer();
-      if (watchdogInterval) clearInterval(watchdogInterval);
-      if (refreshInterval) clearInterval(refreshInterval);
-      if (reloadTimeout) clearTimeout(reloadTimeout);
+      if (retryTimeout) clearTimeout(retryTimeout);
       video.removeEventListener("playing", handlePlaying);
+      video.removeEventListener("waiting", handleWaiting);
       video.removeEventListener("error", handleMediaError);
       video.removeEventListener("encrypted", handleEncrypted);
+      window.removeEventListener("pointerdown", unmuteAfterInteraction);
+      window.removeEventListener("keydown", unmuteAfterInteraction);
       hls?.destroy();
       video.pause();
       video.removeAttribute("src");
       video.load();
     };
-  }, [url, isHls]);
+  }, [url, isHls, muted, nativePlayback, ext]);
 
   return (
-    <div className="relative h-full w-full bg-black flex items-center justify-center overflow-hidden select-none">
+    <div className={`relative h-full w-full ${compact ? "bg-transparent" : "bg-black"} flex items-center justify-center overflow-hidden select-none`}>
       <video
         ref={videoRef}
         controls={false}
@@ -246,24 +268,25 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         playsInline
         {...({ "webkit-playsinline": "true" } as Record<string, string>)}
         poster={poster}
+        muted={muted}
         preload="auto"
-        onPlay={(e) => {
-          if (isHls && e.currentTarget.paused) {
-            e.currentTarget.play().catch(() => {});
-          }
-        }}
-        className="h-full w-full object-contain bg-black"
+        className={`h-full w-full object-contain ${compact && !hasPlayed ? "opacity-0" : "opacity-100"} ${compact ? "bg-transparent" : "bg-black"}`}
       />
-      {loading && !error && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/90 gap-3">
+      {loading && !error && !compact && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/55 gap-3">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
           <p className="text-sm font-semibold text-zinc-300 animate-pulse">Connexion à la vidéo en cours…</p>
         </div>
       )}
-      {error && (
+      {error && !compact && !hasPlayed && (
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/95 p-6 text-center gap-2">
           <p className="text-base font-bold text-red-400">⚠️ {error}</p>
-          <p className="text-xs text-zinc-400">Flux protégé ou indisponible pour le moment.</p>
+          <p className="text-xs text-zinc-400">Le flux doit être compatible et autorisé par le fournisseur.</p>
+        </div>
+      )}
+      {error && (compact || hasPlayed) && (
+        <div className="absolute bottom-2 left-2 z-30 max-w-[90%] rounded bg-black/75 px-2 py-1 text-[10px] text-amber-200">
+          {error}
         </div>
       )}
     </div>

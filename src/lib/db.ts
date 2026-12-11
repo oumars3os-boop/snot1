@@ -389,11 +389,6 @@ export async function getUserByMac(mac: string): Promise<UserRow | null> {
   await ensureDb();
   return ((await q(`SELECT * FROM users WHERE mac = ?`, [mac]))[0] as UserRow) ?? null;
 }
-export async function getUserByVlcToken(token: string): Promise<UserRow | null> {
-  await ensureDb();
-  if (!token) return null;
-  return ((await q(`SELECT * FROM users WHERE vlc_token = ?`, [token]))[0] as UserRow) ?? null;
-}
 export async function getActiveAppTokenUser(tokenHash: string): Promise<{ id: number; role: "admin" | "client" } | null> {
   await ensureDb();
   const row = (await q(
@@ -410,20 +405,6 @@ export async function getActiveAppTokenUser(tokenHash: string): Promise<{ id: nu
     if (!Number.isFinite(userExpiry) || userExpiry <= Date.now()) return null;
   }
   return { id: Number(row.user_id), role: row.role as "admin" | "client" };
-}
-export async function getClientVlcToken(userId: number): Promise<string> {
-  await ensureDb();
-  const u = await getUserById(userId);
-  if (u && (u as any).vlc_token) return (u as any).vlc_token;
-  const token = `vlc_${crypto.randomUUID().replace(/-/g, "")}`;
-  await q(`UPDATE users SET vlc_token = ? WHERE id = ?`, [token, userId]);
-  return token;
-}
-export async function revokeClientVlcToken(userId: number): Promise<string> {
-  await ensureDb();
-  const token = `vlc_${crypto.randomUUID().replace(/-/g, "")}`;
-  await q(`UPDATE users SET vlc_token = ? WHERE id = ?`, [token, userId]);
-  return token;
 }
 export async function getUserById(id: number): Promise<UserRow | null> {
   await ensureDb();
@@ -820,6 +801,26 @@ export async function getClientFavoriteUrls(clientId: number): Promise<{ isCusto
     [clientId]
   );
   return { isCustomized: true, urls: rows.map((x) => x.channel_url as string) };
+}
+
+export async function getClientFavoriteIds(clientId: number): Promise<string[]> {
+  await ensureDb();
+  const userRow = (await q(`SELECT favorites_customized FROM users WHERE id = ?`, [clientId]))[0];
+  const isCustomized = Number(userRow?.favorites_customized ?? 0) !== 0;
+  const rows = await q(
+    `SELECT DISTINCT pc.playlist_id, pc.idx
+     FROM playlist_channels pc
+     JOIN playlists p ON p.id = pc.playlist_id
+     JOIN client_channels cc ON cc.client_id = ? AND cc.channel_url = pc.url
+     WHERE p.active = 1
+       AND (? = 0 OR EXISTS (
+         SELECT 1 FROM client_favorites cf
+         WHERE cf.client_id = ? AND cf.channel_url = pc.url
+       ))
+     ORDER BY pc.playlist_id, pc.idx`,
+    [clientId, isCustomized ? 1 : 0, clientId]
+  );
+  return rows.map((row) => `${row.playlist_id}::${row.idx}`);
 }
 
 export async function toggleClientFavorite(clientId: number, channelUrl: string): Promise<{ isCustomized: boolean; isFav: boolean; urls: string[] }> {

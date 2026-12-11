@@ -468,17 +468,6 @@ function ChannelPreviewTile({
           <div className="flex gap-2">
             <button
               onClick={() => {
-                if (ticketUrl) {
-                  import("@/lib/vlc").then(({ openInVlc }) => openInVlc(ticketUrl, channel.name));
-                }
-              }}
-              className="text-orange-400 hover:underline"
-              title="Tester ce flux dans VLC"
-            >
-              📙 VLC
-            </button>
-            <button
-              onClick={() => {
                 setTicketUrl(null);
               }}
               className="text-brand-400 hover:underline"

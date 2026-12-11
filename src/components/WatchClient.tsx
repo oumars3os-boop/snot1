@@ -6,13 +6,13 @@ import VideoPlayer from "./VideoPlayer";
 import type { ChannelLite } from "@/lib/catalog";
 import SmartImg from "./SmartImg";
 import { imgSrc } from "@/lib/stream";
-import { openInVlc } from "@/lib/vlc";
-import { parseTvKeyEvent, playInNativeBridgeIfAvailable } from "@/lib/tvRemote";
+import { parseTvKeyEvent } from "@/lib/tvRemote";
 
 export default function WatchClient({
-  url, title, kind, ext, prevId, nextId, backHref,
+  url, title, kind, ext, prevId, nextId, backHref, isClient, subscriptionExpiresAt,
 }: {
   url: string; title: string; kind: string; ext?: string; prevId: string | null; nextId: string | null; backHref: string;
+  isClient: boolean; subscriptionExpiresAt: string | null;
 }) {
   const router = useRouter();
   const [channels, setChannels] = useState<ChannelLite[]>([]);
@@ -27,17 +27,14 @@ export default function WatchClient({
 
   // Charger la liste des favoris pour le zapping D-Pad
   useEffect(() => {
-    fetch("/api/channels?page=1&limit=300")
-      .then((res) => res.json())
-      .then((data) => {
+    Promise.all([fetch("/api/channels?page=1&limit=300"), fetch("/api/client/favorites")])
+      .then(async ([channelsRes, favoritesRes]) => {
+        const [data, favorites] = await Promise.all([channelsRes.json(), favoritesRes.json()]);
         if (data.channels && data.channels.length > 0) {
-          try {
-            const favIds: string[] = JSON.parse(localStorage.getItem("snot_favs") || "[]");
-            const favChannels = data.channels.filter((c: ChannelLite) => favIds.includes(c.id));
-            setChannels(favChannels.length > 0 ? favChannels : data.channels);
-          } catch {
-            setChannels(data.channels);
-          }
+          const favIds: string[] = Array.isArray(favorites.ids) ? favorites.ids : [];
+          localStorage.setItem("snot_favs", JSON.stringify(favIds));
+          const favChannels = data.channels.filter((c: ChannelLite) => favIds.includes(c.id));
+          setChannels(favorites.isCustomized ? favChannels : data.channels);
         }
       })
       .catch(() => {});
@@ -177,6 +174,7 @@ export default function WatchClient({
     } catch {
       // Ignorer
     }
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   }
 
   return (
@@ -186,34 +184,13 @@ export default function WatchClient({
         <VideoPlayer url={url} hls={kind === "live"} ext={ext} />
       </div>
 
-      {/* Bouton rapide d'ouverture VLC */}
-      <button
-        onClick={async () => {
-          try {
-            const pathname = window.location.pathname;
-            const m = pathname.match(/\/watch\/(.+)/);
-            if (m && m[1]) {
-              const watchId = decodeURIComponent(m[1]);
-              const res = await fetch("/api/client/vlc-token");
-              if (res.ok) {
-                const data = await res.json();
-                const host = window.location.host;
-                const protocol = window.location.protocol;
-                const vlcStreamUrl = `${protocol}//${host}/api/vlc/stream?token=${data.token}&id=${encodeURIComponent(watchId)}`;
-                openInVlc(vlcStreamUrl, title);
-              } else {
-                window.open("https://www.videolan.org/vlc/", "_blank");
-              }
-            }
-          } catch {
-            window.open("https://www.videolan.org/vlc/", "_blank");
-          }
-        }}
-        className="absolute top-4 left-4 z-40 flex items-center gap-2 rounded-xl bg-orange-600/80 border border-orange-500/80 px-4 py-2 text-xs font-bold text-white shadow-2xl hover:bg-orange-600 focus:outline-none focus:ring-4 focus:ring-orange-500"
-        title="Ouvrir ce flux dans l'application VLC"
-      >
-        <span>📙 Ouvrir dans VLC</span>
-      </button>
+      {isClient && (
+        <div className="absolute right-4 top-4 z-40 rounded-xl border border-emerald-400/40 bg-black/70 px-3 py-2 text-xs font-semibold text-emerald-100 backdrop-blur">
+          {subscriptionExpiresAt
+            ? `Abonnement jusqu'au ${new Date(subscriptionExpiresAt).toLocaleDateString("fr-FR")}`
+            : "Abonnement actif"}
+        </div>
+      )}
 
       {/* Message OSD Numérique (Saisie zapping) */}
       {osdMsg && (

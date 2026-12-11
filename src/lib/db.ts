@@ -28,6 +28,38 @@ function dbUrl(): string {
   return "file:local.db";
 }
 
+export function databaseDiagnostic(error: unknown): { code: string; message: string } {
+  const detail = error instanceof Error ? error.message : String(error);
+  if (/jeton Turso manquant|TURSO_AUTH_TOKEN.*(?:missing|required|not set)/i.test(detail)) {
+    return {
+      code: "TURSO_TOKEN_MISSING",
+      message: "Jeton Turso manquant. Configurez TURSO_AUTH_TOKEN côté serveur pour l'URL de base distante.",
+    };
+  }
+  if (/\b401\b|unauthori[sz]ed|not authorized/i.test(detail)) {
+    return {
+      code: "DATABASE_AUTH_REJECTED",
+      message: "La base distante refuse l'accès. Vérifiez que le jeton d'accès correspond à l'URL de base configurée.",
+    };
+  }
+  if (/ECONN|fetch failed|timed? ?out|ENOTFOUND|EAI_AGAIN|network/i.test(detail)) {
+    return {
+      code: "DATABASE_UNREACHABLE",
+      message: "La base distante ne répond pas. Vérifiez son URL, sa disponibilité et l'accès réseau sortant du serveur.",
+    };
+  }
+  if (/no such table|does not exist|undefined table|no such column|undefined column/i.test(detail)) {
+    return {
+      code: "DATABASE_SCHEMA_ERROR",
+      message: "Le schéma de la base est incomplet. Vérifiez les migrations du schéma avant de relancer l'application.",
+    };
+  }
+  return {
+    code: "DATABASE_ERROR",
+    message: "Erreur lors de l'accès à la base de données. Consultez les journaux du serveur.",
+  };
+}
+
 const g = globalThis as unknown as { __snotLibsql?: LibsqlClient; __snotPg?: Pool; __snotInit?: Promise<void> };
 
 function isPg(): boolean {

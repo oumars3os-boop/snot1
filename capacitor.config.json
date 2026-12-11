@@ -1,6 +1,6 @@
 {
   "appId": "com.snotv.app",
-  "appName": "SNOTV",
+  "appName": "Mes programme tv",
   "webDir": "public",
   "server": {
     "url": "https://snot1-ucst.onrender.com",

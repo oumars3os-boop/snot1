@@ -23,11 +23,19 @@ import org.videolan.libvlc.LibVLC;
 import org.videolan.libvlc.MediaPlayer;
 import org.videolan.libvlc.util.VLCVideoLayout;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public class VlcPlayerManager {
     public interface ChannelSelectionListener {
         void onChannelSelected(String channelId);
+    }
+
+    public interface PlaybackErrorListener {
+        void onPlaybackError(String sessionId, String message);
     }
 
     private static final class Channel {
@@ -49,17 +57,22 @@ public class VlcPlayerManager {
 
     private final Activity activity;
     private final List<Channel> channels = new ArrayList<>();
+    private final Set<Integer> consumedDpadKeys = new HashSet<>();
     private LibVLC libVLC;
     private MediaPlayer mediaPlayer;
     private FrameLayout overlay;
     private FrameLayout drawer;
+    private VLCVideoLayout videoLayout;
     private ListView channelList;
     private ChannelAdapter channelAdapter;
     private Button closeButton;
     private View webView;
     private Runnable onClose;
     private ChannelSelectionListener channelSelectionListener;
+    private PlaybackErrorListener playbackErrorListener;
     private String activeSessionId;
+    private String activeUrl;
+    private Map<String, String> activeHeaders = new HashMap<>();
     private String currentChannelId;
     private int selectedChannelIndex;
 
@@ -71,69 +84,109 @@ public class VlcPlayerManager {
         options.add("--rtsp-tcp");
         libVLC = new LibVLC(context, options);
         mediaPlayer = new MediaPlayer(libVLC);
+        mediaPlayer.setEventListener(event -> {
+            if (event.type == MediaPlayer.Event.EncounteredError
+                && playbackErrorListener != null
+                && activeSessionId != null) {
+                String failedSessionId = activeSessionId;
+                activity.runOnUiThread(() -> {
+                    if (failedSessionId.equals(activeSessionId) && playbackErrorListener != null) {
+                        playbackErrorListener.onPlaybackError(
+                            failedSessionId,
+                            "VLC n’a pas pu lire le flux. Le lien ou la session peut avoir expiré."
+                        );
+                    }
+                });
+            }
+        });
     }
 
     public void play(
         String url,
         String sessionId,
+        Map<String, String> headers,
         Runnable closeListener,
-        ChannelSelectionListener selectionListener
+        ChannelSelectionListener selectionListener,
+        PlaybackErrorListener errorListener
     ) {
         if (!url.startsWith("https://") && !url.startsWith("http://")) {
             throw new IllegalArgumentException("VLC accepte uniquement une URL HTTP ou HTTPS.");
         }
 
-        stop(false);
+        boolean replacingPlayback = overlay != null;
+        if (replacingPlayback) {
+            closeChannelDrawer();
+            if (mediaPlayer.isPlaying()) {
+                mediaPlayer.stop();
+            }
+        } else {
+            stop(false);
+        }
         onClose = closeListener;
         channelSelectionListener = selectionListener;
+        playbackErrorListener = errorListener;
         activeSessionId = sessionId;
+        activeUrl = url;
+        activeHeaders = headers == null ? new HashMap<>() : new HashMap<>(headers);
 
-        FrameLayout root = activity.findViewById(android.R.id.content);
-        overlay = new FrameLayout(activity);
-        overlay.setBackgroundColor(Color.BLACK);
-        overlay.setFocusable(true);
-        overlay.setFocusableInTouchMode(true);
-        overlay.setElevation(1000f * activity.getResources().getDisplayMetrics().density);
+        if (!replacingPlayback) {
+            FrameLayout root = activity.findViewById(android.R.id.content);
+            overlay = new FrameLayout(activity);
+            overlay.setBackgroundColor(Color.BLACK);
+            overlay.setFocusable(true);
+            overlay.setFocusableInTouchMode(true);
+            overlay.setElevation(1000f * activity.getResources().getDisplayMetrics().density);
 
-        VLCVideoLayout videoLayout = new VLCVideoLayout(activity, null);
-        overlay.addView(videoLayout, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ));
+            videoLayout = new VLCVideoLayout(activity, null);
+            overlay.addView(videoLayout, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ));
 
-        closeButton = new Button(activity);
-        closeButton.setText("×");
-        closeButton.setTextSize(24);
-        closeButton.setTextColor(Color.WHITE);
-        closeButton.setBackgroundColor(0x99000000);
-        closeButton.setOnClickListener(view -> stop());
-        FrameLayout.LayoutParams buttonParams = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP | Gravity.END
-        );
-        int margin = dp(16);
-        buttonParams.setMargins(margin, margin, margin, margin);
-        overlay.addView(closeButton, buttonParams);
-        root.addView(overlay, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ));
-        overlay.bringToFront();
+            closeButton = new Button(activity);
+            closeButton.setText("×");
+            closeButton.setTextSize(24);
+            closeButton.setTextColor(Color.WHITE);
+            closeButton.setBackgroundColor(0x99000000);
+            closeButton.setOnClickListener(view -> stop());
+            FrameLayout.LayoutParams buttonParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END
+            );
+            int margin = dp(16);
+            buttonParams.setMargins(margin, margin, margin, margin);
+            overlay.addView(closeButton, buttonParams);
+            root.addView(overlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ));
+            overlay.bringToFront();
 
-        if (activity instanceof MainActivity) {
-            webView = ((MainActivity) activity).getBridge().getWebView();
-            if (webView != null) {
-                webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-                webView.setVisibility(View.INVISIBLE);
+            if (activity instanceof MainActivity) {
+                MainActivity mainActivity = (MainActivity) activity;
+                if (mainActivity.getBridge() != null && mainActivity.getBridge().getWebView() != null) {
+                    webView = mainActivity.getBridge().getWebView();
+                    webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                    webView.setVisibility(View.GONE);
+                }
             }
         }
 
         try {
-            mediaPlayer.attachViews(videoLayout, null, false, false);
-            Media media = new Media(libVLC, Uri.parse(url));
+            if (!replacingPlayback) {
+                mediaPlayer.attachViews(videoLayout, null, false, false);
+            }
+            Media media = new Media(libVLC, Uri.parse(activeUrl));
             try {
                 media.addOption(":http-reconnect");
+                addHttpOption(media, "useragent", "http-user-agent");
+                addHttpOption(media, "referer", "http-referrer");
+                addHttpOption(media, "cookie", "http-cookie");
+                String authorization = activeHeaders.get("authorization");
+                if (authorization != null && !authorization.isEmpty()) {
+                    media.addOption(":http-header=Authorization: " + sanitizeHeaderValue(authorization));
+                }
                 mediaPlayer.setMedia(media);
             } finally {
                 media.release();
@@ -144,6 +197,17 @@ public class VlcPlayerManager {
             throw error;
         }
         closeButton.requestFocus();
+    }
+
+    private void addHttpOption(Media media, String header, String option) {
+        String value = activeHeaders.get(header);
+        if (value != null && !value.isEmpty()) {
+            media.addOption(":" + option + "=" + sanitizeHeaderValue(value));
+        }
+    }
+
+    private String sanitizeHeaderValue(String value) {
+        return value.replace("\r", "").replace("\n", "");
     }
 
     public void setChannels(JSONArray jsonChannels, String selectedId) throws JSONException {
@@ -162,9 +226,7 @@ public class VlcPlayerManager {
         updateSelectedIndex();
         if (channelAdapter != null) {
             channelAdapter.notifyDataSetChanged();
-            if (channelList != null && !channels.isEmpty()) {
-                channelList.setSelection(selectedChannelIndex);
-            }
+            positionSelectedChannel();
         }
     }
 
@@ -173,9 +235,7 @@ public class VlcPlayerManager {
         updateSelectedIndex();
         if (channelAdapter != null) {
             channelAdapter.notifyDataSetChanged();
-            if (channelList != null && !channels.isEmpty()) {
-                channelList.setSelection(selectedChannelIndex);
-            }
+            positionSelectedChannel();
         }
     }
 
@@ -200,11 +260,27 @@ public class VlcPlayerManager {
     }
 
     public boolean handleDpadKey(int keyCode, int action) {
+        if (action == KeyEvent.ACTION_UP && consumedDpadKeys.remove(keyCode)) {
+            return true;
+        }
         if (overlay == null || action != KeyEvent.ACTION_DOWN) {
             return false;
         }
-        if ((keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
-            && drawer == null) {
+        if (drawer != null) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                consumedDpadKeys.add(keyCode);
+                moveDrawerSelection(keyCode == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+                consumedDpadKeys.add(keyCode);
+                selectChannel(selectedChannelIndex);
+                return true;
+            }
+            return false;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            consumedDpadKeys.add(keyCode);
             openChannelDrawer();
             return true;
         }
@@ -235,7 +311,9 @@ public class VlcPlayerManager {
         closeChannelDrawer();
         if (overlay != null) {
             FrameLayout root = activity.findViewById(android.R.id.content);
-            root.removeView(overlay);
+            if (root != null) {
+                root.removeView(overlay);
+            }
             overlay = null;
         }
         if (webView != null) {
@@ -245,8 +323,12 @@ public class VlcPlayerManager {
             webView = null;
         }
         activeSessionId = null;
+        activeUrl = null;
+        activeHeaders.clear();
+        videoLayout = null;
         closeButton = null;
         channelSelectionListener = null;
+        playbackErrorListener = null;
         Runnable listener = onClose;
         onClose = null;
         if (notify && listener != null) {
@@ -260,7 +342,7 @@ public class VlcPlayerManager {
         }
 
         drawer = new FrameLayout(activity);
-        drawer.setBackgroundColor(0xE6101118);
+        drawer.setBackgroundColor(0xD9000000);
         drawer.setElevation(1100f * activity.getResources().getDisplayMetrics().density);
 
         LinearLayout content = new LinearLayout(activity);
@@ -290,7 +372,6 @@ public class VlcPlayerManager {
                 long id
             ) {
                 selectedChannelIndex = position;
-                channelAdapter.notifyDataSetChanged();
             }
 
             @Override
@@ -315,11 +396,17 @@ public class VlcPlayerManager {
             ViewGroup.LayoutParams.MATCH_PARENT
         ));
         int screenWidth = activity.getResources().getDisplayMetrics().widthPixels;
-        int drawerWidth = Math.min(dp(360), (int) (screenWidth * 0.82f));
-        overlay.addView(drawer, new FrameLayout.LayoutParams(
+        int horizontalMargin = dp(16);
+        int drawerWidth = Math.min(dp(360), (int) (screenWidth * 0.35f));
+        drawerWidth = Math.min(drawerWidth, Math.max(0, screenWidth - horizontalMargin * 2));
+        FrameLayout.LayoutParams drawerParams = new FrameLayout.LayoutParams(
             drawerWidth,
             FrameLayout.LayoutParams.MATCH_PARENT,
-            Gravity.START
+            Gravity.END
+        );
+        drawerParams.setMargins(horizontalMargin, dp(16), horizontalMargin, dp(16));
+        overlay.addView(drawer, new FrameLayout.LayoutParams(
+            drawerParams
         ));
         drawer.bringToFront();
 
@@ -328,8 +415,33 @@ public class VlcPlayerManager {
             heading.setText("Aucune chaîne disponible");
             return;
         }
-        channelList.setSelection(selectedChannelIndex);
+        positionSelectedChannel();
         channelList.requestFocus();
+    }
+
+    private void moveDrawerSelection(int delta) {
+        if (channels.isEmpty() || channelList == null) {
+            return;
+        }
+        selectedChannelIndex = Math.max(0, Math.min(channels.size() - 1, selectedChannelIndex + delta));
+        channelAdapter.notifyDataSetChanged();
+        positionSelectedChannel();
+    }
+
+    private void positionSelectedChannel() {
+        if (channelList == null || channels.isEmpty()) {
+            return;
+        }
+        channelList.post(() -> {
+            if (channelList == null || channels.isEmpty()) {
+                return;
+            }
+            int topMargin = Math.max(dp(16), (channelList.getHeight() - dp(64)) / 2);
+            channelList.setSelectionFromTop(selectedChannelIndex, topMargin);
+            if (!channelList.hasFocus()) {
+                channelList.requestFocus();
+            }
+        });
     }
 
     private void closeChannelDrawer() {
@@ -338,6 +450,9 @@ public class VlcPlayerManager {
         }
         overlay.removeView(drawer);
         drawer = null;
+        if (channelList != null) {
+            channelList.setAdapter(null);
+        }
         channelList = null;
         channelAdapter = null;
         if (closeButton != null) {

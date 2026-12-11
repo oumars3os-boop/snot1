@@ -4,7 +4,15 @@
     <option name="autoReloadType" value="NONE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="" />
+    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/src/app/api/channels/[id]/preview/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/channels/[id]/preview/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/stream/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/stream/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/watch/[id]/page.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/watch/[id]/page.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ClientChannelsManager.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ClientChannelsManager.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ClientsManager.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ClientsManager.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/catalog.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/catalog.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/db.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/db.ts" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />

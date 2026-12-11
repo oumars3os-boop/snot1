@@ -357,54 +357,52 @@ function ChannelPreviewTile({
       }
     }, 10000);
 
-    const isM3u8 = ticketUrl.toLowerCase().includes(".m3u8");
-
-    if (isM3u8) {
-      import("hls.js").then(({ default: Hls }) => {
-        if (cancelled) return;
-        if (Hls.isSupported()) {
-          const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
-          hlsRef.current = hls;
-          hls.loadSource(ticketUrl);
-          hls.attachMedia(video);
-          hls.on(Hls.Events.MANIFEST_PARSED, () => {
-            if (cancelled) return;
-            video.play().then(() => {
-              if (timeoutRef.current) clearTimeout(timeoutRef.current);
-              setStatus("online");
-              onStatusChange("online");
-            }).catch(() => {});
-          });
-          hls.on(Hls.Events.ERROR, (_e, data) => {
-            if (data?.fatal) {
-              if (timeoutRef.current) clearTimeout(timeoutRef.current);
-              setStatus("offline");
-              onStatusChange("offline");
-            }
-          });
-        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-          video.src = ticketUrl;
-          video.addEventListener("loadedmetadata", () => {
-            if (cancelled) return;
-            video.play().then(() => {
-              if (timeoutRef.current) clearTimeout(timeoutRef.current);
-              setStatus("online");
-              onStatusChange("online");
-            }).catch(() => {});
-          });
-        }
-      });
-    } else {
-      video.src = ticketUrl;
-      video.onloadeddata = () => {
-        if (cancelled) return;
-        video.play().then(() => {
-          if (timeoutRef.current) clearTimeout(timeoutRef.current);
-          setStatus("online");
-          onStatusChange("online");
-        }).catch(() => {});
-      };
-    }
+    // Les chaînes du catalogue sont des flux live. Le ticket signé chiffre l'URL
+    // d'origine, donc son extension n'est pas visible côté navigateur.
+    import("hls.js").then(({ default: Hls }) => {
+      if (cancelled) return;
+      if (Hls.isSupported()) {
+        const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+        hlsRef.current = hls;
+        hls.loadSource(ticketUrl);
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (cancelled) return;
+          video.play().then(() => {
+            if (timeoutRef.current) clearTimeout(timeoutRef.current);
+            setStatus("online");
+            onStatusChange("online");
+          }).catch(() => {});
+        });
+        hls.on(Hls.Events.ERROR, (_e, data) => {
+          if (data?.fatal) {
+            if (timeoutRef.current) clearTimeout(timeoutRef.current);
+            setStatus("offline");
+            onStatusChange("offline");
+          }
+        });
+      } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+        video.src = ticketUrl;
+        video.addEventListener("loadedmetadata", () => {
+          if (cancelled) return;
+          video.play().then(() => {
+            if (timeoutRef.current) clearTimeout(timeoutRef.current);
+            setStatus("online");
+            onStatusChange("online");
+          }).catch(() => {});
+        });
+      } else {
+        if (timeoutRef.current) clearTimeout(timeoutRef.current);
+        setStatus("offline");
+        onStatusChange("offline");
+      }
+    }).catch(() => {
+      if (!cancelled) {
+        if (timeoutRef.current) clearTimeout(timeoutRef.current);
+        setStatus("offline");
+        onStatusChange("offline");
+      }
+    });
 
     return () => {
       cancelled = true;

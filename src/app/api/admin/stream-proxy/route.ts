@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
 import { getAllChannels } from "@/lib/catalog";
-import { signTarget } from "@/lib/stream";
+import { signTarget, toPlaybackUrl } from "@/lib/stream";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +23,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "URL non autorisée" }, { status: 403 });
   }
 
-  const ticket = signTarget(url, { userId: admin.id, sessionJti: admin.jti });
+  const playbackUrl = toPlaybackUrl(url, "live");
+  const ticket = signTarget(playbackUrl, { userId: admin.id, sessionJti: admin.jti });
   return NextResponse.json({ ticket });
 }

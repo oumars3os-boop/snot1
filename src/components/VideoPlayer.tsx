@@ -1,8 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 
-const BAD_BROWSER_EXT = ["mkv", "avi", "wmv", "flv", "ts"];
-
 export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { url: string; poster?: string; hls?: boolean; ext?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [loading, setLoading] = useState(true);
@@ -96,7 +94,9 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
         return;
       }
 
-      const isM3u8 = url.toLowerCase().includes(".m3u8");
+      // Les URL signées du proxy masquent l'extension d'origine dans un jeton chiffré.
+      // Le type HLS doit donc aussi venir du contexte de lecture, pas seulement de l'URL.
+      const isM3u8 = isHls || /\.m3u8(?:[?#]|$)/i.test(url);
       if (!isM3u8) {
         video.src = url;
         forcePlayWithSound();
@@ -211,7 +211,10 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     const handlePlaying = () => setLoading(false);
     const handleMediaError = () => {
       if (!video.error) return;
-      setError(`Le navigateur ne peut pas lire ce format vidéo (code ${video.error.code}).`);
+      const message = video.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+        ? `Format ou codec non pris en charge${ext ? ` (.${ext})` : ""}. Essayez un flux HLS (.m3u8) ou un navigateur compatible.`
+        : `La lecture a échoué (code ${video.error.code}). Vérifiez le flux et réessayez.`;
+      setError(message);
       setLoading(false);
     };
     video.addEventListener("playing", handlePlaying);
@@ -234,7 +237,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, ext }: { 
     };
   }, [url, isHls]);
 
-  const unsupported = !isHls && ext && BAD_BROWSER_EXT.includes(ext.toLowerCase());
   return (
     <div className="relative h-full w-full bg-black flex items-center justify-center overflow-hidden select-none">
       <video

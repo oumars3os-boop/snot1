@@ -7,20 +7,32 @@ import { emitRealtimeEvent } from "@/lib/realtime";
 export const dynamic = "force-dynamic";
 
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
-  const { id } = await ctx.params;
-  const u = await getUserById(Number(id));
-  if (!u || u.role !== "client") return NextResponse.json({ error: "Client introuvable" }, { status: 404 });
-  const all = await getAllChannels();
-  const allowed = new Set(await getClientChannelUrls(u.id));
-  const maxChannels = await getClientMaxChannels(u.id);
-  return NextResponse.json(
-    {
-      maxChannels,
-      channels: all.map((c) => ({ id: c.id, name: c.name, logo: c.logo ?? null, group: c.group ?? null, url: c.url, allowed: allowed.has(c.url) })),
-    },
-    { headers: { "Cache-Control": "no-store" } }
-  );
+  try {
+    if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
+    const { id } = await ctx.params;
+    const clientId = Number(id);
+    if (!Number.isSafeInteger(clientId) || clientId < 1) {
+      return NextResponse.json({ error: "Identifiant client invalide." }, { status: 400 });
+    }
+    const u = await getUserById(clientId);
+    if (!u || u.role !== "client") return NextResponse.json({ error: "Client introuvable" }, { status: 404 });
+    const all = await getAllChannels();
+    const allowed = new Set(await getClientChannelUrls(u.id));
+    const maxChannels = await getClientMaxChannels(u.id);
+    return NextResponse.json(
+      {
+        maxChannels,
+        channels: all.map((c) => ({ id: c.id, name: c.name, logo: c.logo ?? null, group: c.group ?? null, url: c.url, allowed: allowed.has(c.url) })),
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (error) {
+    console.error("Impossible de charger le catalogue du client.", error);
+    return NextResponse.json(
+      { error: "Erreur serveur lors du chargement du catalogue client." },
+      { status: 500, headers: { "Cache-Control": "no-store" } }
+    );
+  }
 }
 
 export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {

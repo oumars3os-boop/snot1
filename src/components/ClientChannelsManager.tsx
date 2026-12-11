@@ -44,8 +44,18 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
           cache: "no-store",
           credentials: "same-origin",
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error ?? "Impossible de charger le catalogue du client.");
+        const contentType = res.headers.get("content-type") ?? "";
+        const data = contentType.includes("application/json")
+          ? await res.json()
+          : null;
+        if (!res.ok) {
+          throw new Error(
+            data?.error
+              ? `${data.error} (HTTP ${res.status})`
+              : `Le serveur a répondu HTTP ${res.status} sans détail exploitable.`
+          );
+        }
+        if (!data) throw new Error("Réponse inattendue du serveur (JSON attendu).");
         const nextChannels = normalizeChannelList(data);
         const nextMax = Number(data.maxChannels);
         if (!cancelled) {

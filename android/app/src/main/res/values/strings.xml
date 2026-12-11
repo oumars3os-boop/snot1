@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">SNOTV</string>
-    <string name="title_activity_main">SNOTV</string>
+    <string name="app_name">Mes programme tv</string>
+    <string name="title_activity_main">Mes programme tv</string>
     <string name="package_name">com.snotv.app</string>
     <string name="custom_url_scheme">com.snotv.app</string>
 </resources>

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
-import { getUserById, getClientChannelUrls, setClientChannels, getClientMaxChannels } from "@/lib/db";
+import { databaseDiagnostic, getUserById, getClientChannelUrls, setClientChannels, getClientMaxChannels } from "@/lib/db";
 import { getAllChannels } from "@/lib/catalog";
 import { emitRealtimeEvent } from "@/lib/realtime";
 
@@ -27,16 +27,14 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
-    console.error("Impossible de charger le catalogue du client.", error);
-    const detail = error instanceof Error ? error.message : String(error);
-    const unauthorizedDatabase = /\b401\b|unauthorized/i.test(detail);
+    const diagnostic = databaseDiagnostic(error);
+    console.error("Impossible de charger le catalogue du client.", diagnostic.code);
     return NextResponse.json(
       {
-        error: unauthorizedDatabase
-          ? "La base distante refuse l'accès (HTTP 401). Vérifiez que TURSO_AUTH_TOKEN ou LIBSQL_AUTH_TOKEN correspond à TURSO_DATABASE_URL ou LIBSQL_URL dans l'environnement du serveur."
-          : "Erreur serveur lors du chargement du catalogue client.",
+        error: diagnostic.message,
+        code: diagnostic.code,
       },
-      { status: 500, headers: { "Cache-Control": "no-store" } }
+      { status: 503, headers: { "Cache-Control": "no-store" } }
     );
   }
 }

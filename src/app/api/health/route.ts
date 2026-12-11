@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { ensureDb } from "@/lib/db";
+import { databaseDiagnostic, ensureDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -12,11 +12,14 @@ export async function GET() {
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
     });
-  } catch (e: any) {
+  } catch (error) {
+    const diagnostic = databaseDiagnostic(error);
+    console.error("Vérification de santé de la base de données échouée.", diagnostic.code);
     return NextResponse.json(
       {
         status: "unhealthy",
         database: "disconnected",
+        error: diagnostic.code,
         timestamp: new Date().toISOString(),
       },
       { status: 503 }

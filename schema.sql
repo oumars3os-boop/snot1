@@ -82,6 +82,19 @@ CREATE TABLE IF NOT EXISTS client_favorites (
   PRIMARY KEY (client_id, channel_url)
 );
 
+CREATE TABLE IF NOT EXISTS channel_groups (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS channel_group_channels (
+  group_id INTEGER NOT NULL REFERENCES channel_groups(id) ON DELETE CASCADE,
+  channel_url TEXT NOT NULL,
+  PRIMARY KEY (group_id, channel_url)
+);
+
 CREATE TABLE IF NOT EXISTS client_preferences (
   client_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   last_watched_url TEXT,

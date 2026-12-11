@@ -1,8 +1,6 @@
 # SNOTV — Application IPTV & VOD sécurisée
 
-[![Netlify Status](https://api.netlify.com/api/v1/badges/41939b73-97b2-4b22-b4cb-437c918a874f/deploy-status)](https://app.netlify.com/projects/elaborate-druid-b8c3c4/deploys)
-
-SNOTV est une application de streaming IPTV (Live TV, Films, Séries) sécurisée par un proxy VPS centralisé, connectée à une base de données PostgreSQL (Supabase).
+SNOTV est une application de streaming IPTV (Live TV, Films, Séries) avec une base PostgreSQL ou Turso/libSQL.
 
 ## 🚀 Fonctionnalités incluses (Ce que fait l'application)
 - **Espace Administrateur :** Gestion des playlists M3U / Xtream Codes, synchronisation et attribution des chaînes autorisées par client en respectant les quotas d'abonnements (`nb_chaines_max`).
@@ -21,7 +19,7 @@ SNOTV est une application de streaming IPTV (Live TV, Films, Séries) sécurisé
    ```bash
    npm install
    ```
-2. Configurer le fichier `.env.local` avec votre `POSTGRES_URL` et `AUTH_SECRET`.
+2. Copier `.env.example` vers `.env.local`, choisir un seul moteur de base de données et renseigner ses identifiants ainsi que `AUTH_SECRET`. Pour Turso, `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` sont tous deux requis.
 3. Lancer le serveur de développement :
    ```bash
    npm run dev
@@ -31,14 +29,10 @@ SNOTV est une application de streaming IPTV (Live TV, Films, Séries) sécurisé
    npm run build
    ```
 
-## Déploiement sur Netlify
+## Configuration du serveur
 
-Le fichier `netlify.toml` configure le build avec Node.js 22 et `npm run build`. Netlify détecte Next.js et configure automatiquement son adaptateur ; ne définissez pas de dossier de publication statique, car l'application utilise des routes API et du rendu serveur.
+Le serveur doit recevoir `AUTH_SECRET` et les identifiants d'un seul backend : `POSTGRES_URL` (PostgreSQL), ou `TURSO_DATABASE_URL` avec `TURSO_AUTH_TOKEN` (Turso). `LIBSQL_URL` et `LIBSQL_AUTH_TOKEN` sont des alias facultatifs. Ne publiez aucun secret dans `NEXT_PUBLIC_*`, Git ou l'application Android.
 
-1. Dans Netlify, importez le dépôt GitHub `oumars3os-boop/snot1` (ou liez-le au site existant). Laissez le répertoire de base à la racine du dépôt.
-2. Dans **Site configuration → Environment variables**, ajoutez les secrets côté serveur :
-   - `AUTH_SECRET` : secret aléatoire d’au moins 32 octets.
-   - `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` pour Turso, ou `POSTGRES_URL` pour PostgreSQL.
-3. Enregistrez les variables puis lancez un nouveau déploiement. Ne mettez pas les secrets dans les variables `NEXT_PUBLIC_*`, le dépôt, ni dans l’application Android.
+Le dépôt contient des configurations pour le déploiement VPS/PM2, Fly.io, Vercel et Docker. Il ne contient pas de configuration Netlify. Sur VPS/PM2, vérifiez que les variables sont présentes dans l'environnement du processus Node, puis redémarrez PM2 après leur modification.
 
-Les clés publiques Supabase ne remplacent pas les identifiants de connexion PostgreSQL ou le jeton Turso. N’ajoutez pas de variables Supabase si l’application n’en dépend pas.
+Vérifiez la connexion à la base sur `/api/health` : `200` signifie que la base et son schéma répondent, `503` fournit un code d'erreur non sensible. Les migrations du schéma de l'application s'exécutent au démarrage ; `migrations/turso-channel-groups.sql` est une migration manuelle idempotente pour les tables de packs si nécessaire.

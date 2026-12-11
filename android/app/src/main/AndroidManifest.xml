@@ -72,6 +72,11 @@
 
         </activity>
 
+        <activity
+            android:name=".AdminProgramsActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.NoActionBar" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(VlcPlayerPlugin.class);
+        registerPlugin(AdminProgramsPlugin.class);
         super.onCreate(savedInstanceState);
 
         vlcPlayerManager = new VlcPlayerManager(this);

@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.snotv.nativeapp"
+    namespace = "com.snot.admin"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.snotv.nativeapp"
+        applicationId = "com.snot.admin"
         minSdk = 24
         targetSdk = 35
         versionCode = 1

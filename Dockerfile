@@ -15,6 +15,8 @@ ENV PORT=8080
 
 COPY --from=build /app ./
 
+RUN rm -f /app/local.db
+
 EXPOSE 8080
 
 CMD ["sh", "-c", "node node_modules/next/dist/bin/next start --hostname 0.0.0.0 --port \"${PORT:-8080}\""]

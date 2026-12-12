@@ -20,6 +20,11 @@ function dbUrl(): string {
     process.env.TURSO_DATABASE_URL ||
     "";
   if (url) return url.trim();
+  if (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID) {
+    throw new Error(
+      "Aucune base distante configurée sur Railway. Ajoutez POSTGRES_URL ou TURSO_DATABASE_URL + TURSO_AUTH_TOKEN dans les variables Railway."
+    );
+  }
   if (process.env.VERCEL) {
     throw new Error(
       "Aucune base de données distante configurée sur Vercel. Ajoutez TURSO_DATABASE_URL + TURSO_AUTH_TOKEN (ou POSTGRES_URL) dans Settings → Environment Variables, puis redéployez."

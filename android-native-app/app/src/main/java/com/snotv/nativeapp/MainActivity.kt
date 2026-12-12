@@ -1,16 +1,21 @@
 package com.snot.admin
 
 import android.os.Bundle
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -75,6 +80,11 @@ private val accent = Color(0xFF6D5DFB)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
         VpsApiClient.initialize(applicationContext)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
@@ -124,6 +134,7 @@ private fun SnotTvApp() {
     var clientChannels by remember { mutableStateOf<List<ChannelDto>>(emptyList()) }
     var assignedUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedStream by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var liveChannelId by remember { mutableStateOf<String?>(null) }
     var showAddPlaylist by remember { mutableStateOf(false) }
     var showAddClient by remember { mutableStateOf(false) }
     var showProgramDialog by remember { mutableStateOf(false) }
@@ -149,6 +160,30 @@ private fun SnotTvApp() {
     val isAdmin = role == "admin"
     val tabs = if (isAdmin) listOf("Direct", "Films", "Séries", "Playlists", "Programmes", "Clients", "Sessions")
         else listOf("Direct", "Films", "Séries")
+
+    suspend fun play(id: String, title: String, channelId: String? = null) {
+        loading = true
+        error = null
+        try {
+            val response = service.getStreamTicket(id)
+            if (!response.isSuccessful) {
+                error = responseError(response)
+            } else {
+                val ticket = response.body()
+                if (ticket?.playbackUrl.isNullOrBlank()) {
+                    error = "Le serveur n’a pas fourni de lien de lecture."
+                } else {
+                    selectedStream = VpsApiClient.getFullStreamUrl(ticket.playbackUrl!!) to
+                        (ticket.title.ifBlank { title })
+                    liveChannelId = channelId
+                }
+            }
+        } catch (cause: Exception) {
+            error = cause.message ?: "Lecture impossible"
+        } finally {
+            loading = false
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (role != null) {
@@ -176,10 +211,30 @@ private fun SnotTvApp() {
                 "Direct" -> {
                     val res = service.getChannels()
                     if (!res.isSuccessful) error = responseError(res)
-                    else channels = res.body()?.channels.orEmpty()
-                    if (role == "client") {
-                        val fav = service.getFavorites()
-                        if (fav.isSuccessful) favorites = fav.body()?.ids.orEmpty().toSet()
+                    else {
+                        val availableChannels = res.body()?.channels.orEmpty()
+                        channels = availableChannels
+                        if (role == "client" && selectedStream == null && availableChannels.isNotEmpty()) {
+                            var favoriteLoadError: String? = null
+                            val favoriteIds = try {
+                                val fav = service.getFavorites()
+                                if (fav.isSuccessful) {
+                                    fav.body()?.ids.orEmpty().toSet().also { favorites = it }
+                                } else {
+                                    favoriteLoadError = responseError(fav)
+                                    emptySet()
+                                }
+                            } catch (cause: Exception) {
+                                favoriteLoadError = cause.message ?: "Impossible de charger les favoris"
+                                emptySet()
+                            }
+                            val firstChannel = availableChannels.firstOrNull { it.id in favoriteIds }
+                                ?: availableChannels.first()
+                            play(firstChannel.id, firstChannel.name, firstChannel.id)
+                            if (selectedStream != null && favoriteLoadError != null) {
+                                error = "Favoris indisponibles; lecture de la première chaîne."
+                            }
+                        }
                     }
                 }
                 "Films" -> {
@@ -273,37 +328,49 @@ private fun SnotTvApp() {
         selectedClient = null
     }
 
-    suspend fun play(id: String, title: String) {
-        loading = true
-        error = null
-        try {
-            val response = service.getStreamTicket(id)
-            if (!response.isSuccessful) {
-                error = responseError(response)
-            } else {
-                val ticket = response.body()
-                if (ticket?.playbackUrl.isNullOrBlank()) {
-                    error = "Le serveur n’a pas fourni de lien de lecture."
-                } else {
-                    selectedStream = VpsApiClient.getFullStreamUrl(ticket.playbackUrl!!) to
-                        (ticket.title.ifBlank { title })
-                }
-            }
-        } catch (cause: Exception) {
-            error = cause.message ?: "Lecture impossible"
-        } finally {
-            loading = false
-        }
-    }
-
     if (selectedStream != null) {
-        BackHandler { selectedStream = null }
+        BackHandler {
+            selectedStream = null
+            liveChannelId = null
+        }
         Surface(Modifier.fillMaxSize(), color = Color.Black) {
-            ExoPlayerView(
-                streamUrl = selectedStream!!.first,
-                title = selectedStream!!.second,
-                onBack = { selectedStream = null }
-            )
+            if (!isAdmin && liveChannelId != null) {
+                ClientDecoderScreen(
+                    channels = channels,
+                    favorites = favorites,
+                    selectedChannelId = liveChannelId,
+                    streamUrl = selectedStream!!.first,
+                    title = selectedStream!!.second,
+                    onChannelSelected = { channel -> scope.launch { play(channel.id, channel.name, channel.id) } },
+                    onFavorite = { channel ->
+                        scope.launch {
+                            try {
+                                val response = service.toggleFavorite(
+                                    VpsApiClient.jsonBody(JSONObject().put("channelId", channel.id))
+                                )
+                                if (response.isSuccessful) favorites = response.body()?.ids.orEmpty().toSet()
+                                else error = responseError(response)
+                            } catch (cause: Exception) {
+                                error = cause.message ?: "Impossible de modifier les favoris"
+                            }
+                        }
+                    },
+                    onExit = {
+                        selectedStream = null
+                        liveChannelId = null
+                    },
+                    error = error
+                )
+            } else {
+                ExoPlayerView(
+                    streamUrl = selectedStream!!.first,
+                    title = selectedStream!!.second,
+                    onBack = {
+                        selectedStream = null
+                        liveChannelId = null
+                    }
+                )
+            }
         }
         return
     }
@@ -373,7 +440,7 @@ private fun SnotTvApp() {
                     channels.filter { it.name.contains(search, true) || it.group.orEmpty().contains(search, true) },
                     favorites,
                     isAdmin,
-                    onPlay = { channel -> scope.launch { play(channel.id, channel.name) } },
+                    onPlay = { channel -> scope.launch { play(channel.id, channel.name, if (isAdmin) null else channel.id) } },
                     onFavorite = { channel ->
                         scope.launch {
                             try {
@@ -729,6 +796,127 @@ private fun SnotTvApp() {
                 TextButton(onClick = { resetClient = null; resetPassword = "" }) { Text("Annuler") }
             }
         )
+    }
+}
+
+@Composable
+private fun ClientDecoderScreen(
+    channels: List<ChannelDto>,
+    favorites: Set<String>,
+    selectedChannelId: String?,
+    streamUrl: String,
+    title: String,
+    onChannelSelected: (ChannelDto) -> Unit,
+    onFavorite: (ChannelDto) -> Unit,
+    onExit: () -> Unit,
+    error: String?
+) {
+    var showFavoritesOnly by remember { mutableStateOf(false) }
+    var showChannelPanel by remember { mutableStateOf(true) }
+    val visibleChannels = if (showFavoritesOnly) {
+        channels.filter { it.id in favorites }
+    } else {
+        channels
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        ExoPlayerView(streamUrl = streamUrl, title = title, onBack = onExit)
+        if (showChannelPanel) {
+            Column(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .width(340.dp)
+                    .fillMaxHeight()
+                    .background(background.copy(alpha = 0.96f))
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text("SNOT TV", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("Télévision en direct", color = Color.LightGray, fontSize = 12.sp)
+                }
+                TextButton(onClick = { showChannelPanel = false }) { Text("Plein écran") }
+                TextButton(onClick = onExit) { Text("Retour") }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (showFavoritesOnly) {
+                    OutlinedButton(onClick = { showFavoritesOnly = false }) { Text("Toutes") }
+                } else {
+                    Button(
+                        onClick = { showFavoritesOnly = false },
+                        colors = ButtonDefaults.buttonColors(containerColor = accent)
+                    ) { Text("Toutes") }
+                }
+                if (showFavoritesOnly) {
+                    Button(
+                        onClick = { showFavoritesOnly = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = accent)
+                    ) { Text("★ Favoris") }
+                } else {
+                    OutlinedButton(onClick = { showFavoritesOnly = true }) { Text("★ Favoris") }
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(visibleChannels, key = { it.id }) { channel ->
+                    Surface(
+                        onClick = { onChannelSelected(channel) },
+                        color = if (channel.id == selectedChannelId) accent.copy(alpha = 0.35f) else panel,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(
+                            1.dp,
+                            if (channel.id == selectedChannelId) accent else Color(0xFF303645)
+                        )
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncImage(
+                                model = channel.logo,
+                                contentDescription = null,
+                                modifier = Modifier.size(36.dp),
+                                contentScale = ContentScale.Fit
+                            )
+                            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                                Text(channel.name, maxLines = 1, fontSize = 14.sp)
+                                Text(channel.group.orEmpty(), maxLines = 1, color = Color.LightGray, fontSize = 11.sp)
+                            }
+                            TextButton(onClick = { onFavorite(channel) }) {
+                                Text(if (channel.id in favorites) "★" else "☆", fontSize = 20.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            if (showFavoritesOnly && visibleChannels.isEmpty()) {
+                Text(
+                    "Aucune chaîne favorite. Ajoutez-en avec ☆.",
+                    color = Color.LightGray,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
+            error?.let {
+                Text(it, color = Color(0xFFFF7777), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+            }
+        } else {
+            Button(
+                onClick = { showChannelPanel = true },
+                modifier = Modifier.align(Alignment.TopStart).padding(24.dp)
+            ) {
+                Text("Chaînes et favoris")
+            }
+        }
     }
 }
 

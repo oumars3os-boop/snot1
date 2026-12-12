@@ -39,6 +39,6 @@ Vérifiez la connexion à la base sur `/api/health` : `200` signifie que la base
 
 ## Application Android TV native
 
-`android-native-app` contient le client Jetpack Compose pour Android TV : connexion, chaînes, favoris, films, séries et lecture ExoPlayer. Les administrateurs peuvent aussi gérer les playlists et comptes clients. L'adresse du backend est définie dans `android-native-app/app/src/main/java/com/snotv/nativeapp/Config.kt`.
+`android-native-app` contient le client Jetpack Compose pour Android TV : connexion, chaînes, favoris, films, séries et lecture ExoPlayer. Les administrateurs peuvent aussi gérer les playlists et comptes clients. Le site web et l'application native utilisent le même backend et la même base de données distante; les fonctionnalités natives passent par les API du serveur. L'adresse du backend est définie dans `android-native-app/app/src/main/java/com/snotv/nativeapp/Config.kt`. La configuration proxy de `ProxyManager` est partagée par les requêtes API et les flux vidéo; elle reste désactivée par défaut. Ne mettez jamais de vrais identifiants de proxy dans le dépôt ou l'APK.
 
 Générer un APK installable avec `android-native-app/gradlew.bat :app:assembleDebug` ; le fichier est créé dans `android-native-app/app/build/outputs/apk/debug/app-debug.apk`. Déployez également le backend mis à jour pour activer la lecture native des films/épisodes et la révocation des sessions de l'application. Les données affichées viennent de la base distante et des playlists du compte, pas d'un catalogue de démonstration.

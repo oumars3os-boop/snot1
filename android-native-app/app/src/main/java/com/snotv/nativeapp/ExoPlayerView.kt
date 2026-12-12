@@ -21,7 +21,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -44,7 +44,7 @@ fun ExoPlayerView(
 
     val exoPlayer = remember(context, streamUrl) {
         ExoPlayer.Builder(context).build().apply {
-            val dataSourceFactory = DefaultHttpDataSource.Factory()
+            val dataSourceFactory = OkHttpDataSource.Factory(ProxyManager.buildOkHttpClient())
                 .setUserAgent(Config.DESKTOP_UA)
 
             val mediaItem = MediaItem.fromUri(Uri.parse(streamUrl))

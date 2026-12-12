@@ -38,11 +38,12 @@ interface VpsApiService {
 
 object VpsApiClient {
     // 🌐 ADRESSE UNIQUE ET CONFIGURABLE DU VPS (Changer ici pour faire évoluer le domaine)
-    const val BASE_URL = "https://snot1-ucst.onrender.com/"
+    const val BASE_URL = Config.DEFAULT_SITE_URL
 
     val service: VpsApiService by lazy {
         Retrofit.Builder()
             .baseUrl(BASE_URL)
+            .client(ProxyManager.buildOkHttpClient())
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(VpsApiService::class.java)

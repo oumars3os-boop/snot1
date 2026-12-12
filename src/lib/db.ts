@@ -456,6 +456,13 @@ export async function getActiveAppTokenUser(tokenHash: string): Promise<{ id: nu
   }
   return { id: Number(row.user_id), role: row.role as "admin" | "client" };
 }
+export async function revokeAppToken(tokenHash: string): Promise<void> {
+  await ensureDb();
+  await q(`UPDATE app_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL`, [
+    new Date().toISOString(),
+    tokenHash,
+  ]);
+}
 export async function getUserById(id: number): Promise<UserRow | null> {
   await ensureDb();
   return ((await q(`SELECT * FROM users WHERE id = ?`, [id]))[0] as UserRow) ?? null;

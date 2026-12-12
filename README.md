@@ -36,3 +36,9 @@ Le serveur doit recevoir `AUTH_SECRET` et les identifiants d'un seul backend : `
 Le dépôt contient des configurations pour le déploiement VPS/PM2, Fly.io, Vercel et Docker. Il ne contient pas de configuration Netlify. Sur VPS/PM2, vérifiez que les variables sont présentes dans l'environnement du processus Node, puis redémarrez PM2 après leur modification.
 
 Vérifiez la connexion à la base sur `/api/health` : `200` signifie que la base et son schéma répondent, `503` fournit un code d'erreur non sensible. Les migrations du schéma de l'application s'exécutent au démarrage ; `migrations/turso-channel-groups.sql` est une migration manuelle idempotente pour les tables de packs si nécessaire.
+
+## Application Android TV native
+
+`android-native-app` contient le client Jetpack Compose pour Android TV : connexion, chaînes, favoris, films, séries et lecture ExoPlayer. Les administrateurs peuvent aussi gérer les playlists et comptes clients. L'adresse du backend est définie dans `android-native-app/app/src/main/java/com/snotv/nativeapp/Config.kt`.
+
+Générer un APK installable avec `android-native-app/gradlew.bat :app:assembleDebug` ; le fichier est créé dans `android-native-app/app/build/outputs/apk/debug/app-debug.apk`. Déployez également le backend mis à jour pour activer la lecture native des films/épisodes et la révocation des sessions de l'application. Les données affichées viennent de la base distante et des playlists du compte, pas d'un catalogue de démonstration.

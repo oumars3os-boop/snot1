@@ -1,842 +1,1187 @@
 package com.snot.admin
 
-/*
- * Gradle requis : Compose activé, Compose BOM, material3 et activity-compose.
- * minSdk 24.
- */
-
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
-import kotlinx.coroutines.delay
+import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
+import com.snotv.nativeapp.ApiMessage
+import com.snotv.nativeapp.ChannelDto
+import com.snotv.nativeapp.ClientDto
+import com.snotv.nativeapp.ClientsResponse
+import com.snotv.nativeapp.Config
+import com.snotv.nativeapp.ExoPlayerView
+import com.snotv.nativeapp.LoginRequest
+import com.snotv.nativeapp.PlaylistDto
+import com.snotv.nativeapp.ProgramDto
+import com.snotv.nativeapp.SeriesDetailResponse
+import com.snotv.nativeapp.SessionDto
+import com.snotv.nativeapp.VpsApiClient
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import retrofit2.Response
+
+private val background = Color(0xFF090B10)
+private val panel = Color(0xFF171B25)
+private val accent = Color(0xFF6D5DFB)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        VpsApiClient.initialize(applicationContext)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
-                background = SnotColors.background,
-                surface = SnotColors.surface,
-                primary = SnotColors.accent,
+                background = background,
+                surface = panel,
+                primary = accent,
                 onBackground = Color.White,
                 onSurface = Color.White
             )) {
-                SnotAdminApp()
+                SnotTvApp()
             }
         }
     }
 }
 
-private object SnotColors {
-    val background = Color(0xFF0A0A0C)
-    val surface = Color(0xFF17171A)
-    val field = Color(0xFF0E0E11)
-    val border = Color(0xFF2C2C33)
-    val accent = Color(0xFF5B4FE9)
-    val gold = Color(0xFFD9A62E)
-    val danger = Color(0xFFE5484D)
-    val secondary = Color(0xFF9A9AA3)
-    val navIndicator = Color(0xFF3A3A40)
-    val systemNav = Color(0xFF8E8E96)
+private fun responseError(response: Response<*>): String {
+    val body = response.errorBody()?.string()
+    return try {
+        JSONObject(body ?: "").optString("error").ifBlank { "Erreur HTTP ${response.code()}" }
+    } catch (_: Exception) {
+        "Erreur HTTP ${response.code()}"
+    }
 }
 
-data class Programme(val id: Long, val nom: String, val chaines: List<String>)
-
-private data class Dossier(val nom: String, val chaines: List<String>)
-
-private val CATALOGUE = listOf(
-    "Canal+ Cinéma", "Canal+ Sport", "Canal+ Docs", "Canal+ Séries",
-    "beIN Sports 1", "beIN Sports 2", "beIN Sports 3", "RMC Sport 1",
-    "TF1", "France 2", "France 3", "M6", "C8", "W9", "TMC",
-    "Ciné+ Frisson", "OCS Max", "Paramount+", "National Geographic",
-    "Discovery", "E! Entertainment", "MTV", "Cartoon Network",
-    "Nickelodeon", "Disney Channel", "RMC Découverte"
-)
-
-private val DOSSIERS = listOf(
-    Dossier("Cinéma", listOf("Canal+ Cinéma", "Canal+ Docs", "Ciné+ Frisson", "OCS Max", "Paramount+")),
-    Dossier("Sport", listOf("Canal+ Sport", "beIN Sports 1", "beIN Sports 2", "beIN Sports 3", "RMC Sport 1")),
-    Dossier("Infos", listOf("TF1", "France 2", "France 3")),
-    Dossier("Divertissement", listOf("M6", "C8", "W9", "TMC", "E! Entertainment", "MTV")),
-    Dossier("Documentaires", listOf("National Geographic", "Discovery", "RMC Découverte")),
-    Dossier("Enfants", listOf("Cartoon Network", "Nickelodeon", "Disney Channel"))
-)
-
 @Composable
-fun SnotAdminApp() {
-    var page by remember { mutableStateOf("accueil") }
-    var activeTab by remember { mutableStateOf("Mes programmes") }
-    var listeVisible by remember { mutableStateOf(false) }
-    var programmeNom by remember { mutableStateOf("") }
-    var formulaireOuvert by remember { mutableStateOf(false) }
-    var editingId by remember { mutableStateOf<Long?>(null) }
-    var selectedChannels by remember { mutableStateOf(setOf<String>()) }
-    var nextId by remember { mutableLongStateOf(2L) }
-    val programmes = remember {
-        mutableStateListOf(Programme(1L, "canal+", listOf("Canal+ Cinéma", "Canal+ Sport")))
-    }
-    val context = LocalContext.current
+private fun SnotTvApp() {
+    val scope = rememberCoroutineScope()
+    var role by remember { mutableStateOf(VpsApiClient.savedRole()) }
+    var identifier by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf("Direct") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var search by remember { mutableStateOf("") }
+    var refresh by remember { mutableStateOf(0) }
+    var channels by remember { mutableStateOf<List<ChannelDto>>(emptyList()) }
+    var favorites by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var movies by remember { mutableStateOf(emptyList<com.snotv.nativeapp.CatalogItemDto>()) }
+    var series by remember { mutableStateOf(emptyList<com.snotv.nativeapp.CatalogItemDto>()) }
+    var seriesDetail by remember { mutableStateOf<SeriesDetailResponse?>(null) }
+    var playlists by remember { mutableStateOf<List<PlaylistDto>>(emptyList()) }
+    var clients by remember { mutableStateOf<List<ClientDto>>(emptyList()) }
+    var programs by remember { mutableStateOf<List<ProgramDto>>(emptyList()) }
+    var programChannels by remember { mutableStateOf<List<ChannelDto>>(emptyList()) }
+    var sessions by remember { mutableStateOf<List<SessionDto>>(emptyList()) }
+    var selectedClient by remember { mutableStateOf<ClientDto?>(null) }
+    var clientChannels by remember { mutableStateOf<List<ChannelDto>>(emptyList()) }
+    var assignedUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedStream by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showAddPlaylist by remember { mutableStateOf(false) }
+    var showAddClient by remember { mutableStateOf(false) }
+    var showProgramDialog by remember { mutableStateOf(false) }
+    var editedProgram by remember { mutableStateOf<ProgramDto?>(null) }
+    var programName by remember { mutableStateOf("") }
+    var selectedProgramChannels by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var playlistType by remember { mutableStateOf("api") }
+    var playlistName by remember { mutableStateOf("") }
+    var playlistServer by remember { mutableStateOf("") }
+    var playlistUsername by remember { mutableStateOf("") }
+    var playlistPassword by remember { mutableStateOf("") }
+    var playlistUrl by remember { mutableStateOf("") }
+    var playlistText by remember { mutableStateOf("") }
+    var clientName by remember { mutableStateOf("") }
+    var clientEmail by remember { mutableStateOf("") }
+    var clientPhone by remember { mutableStateOf("") }
+    var clientPassword by remember { mutableStateOf("") }
+    var clientMonths by remember { mutableStateOf("1") }
+    var resetClient by remember { mutableStateOf<ClientDto?>(null) }
+    var resetPassword by remember { mutableStateOf("") }
 
-    fun resetForm() {
-        programmeNom = ""
-        formulaireOuvert = false
-        editingId = null
-        selectedChannels = emptySet()
+    val service = VpsApiClient.service
+    val isAdmin = role == "admin"
+    val tabs = if (isAdmin) listOf("Direct", "Films", "Séries", "Playlists", "Programmes", "Clients", "Sessions")
+        else listOf("Direct", "Films", "Séries")
+
+    LaunchedEffect(Unit) {
+        if (role != null) {
+            try {
+                val valid = if (role == "admin") service.me().isSuccessful
+                    else service.getChannels().isSuccessful
+                if (!valid) {
+                    VpsApiClient.clearAuth()
+                    role = null
+                }
+            } catch (_: Exception) {
+                VpsApiClient.clearAuth()
+                role = null
+            }
+        }
     }
 
-    fun returnHome(message: String? = null) {
-        resetForm()
-        activeTab = "Mes programmes"
-        page = "accueil"
-        message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    LaunchedEffect(role, tab, refresh) {
+        if (role == null || selectedStream != null) return@LaunchedEffect
+        loading = true
+        error = null
+        seriesDetail = null
+        try {
+            when (tab) {
+                "Direct" -> {
+                    val res = service.getChannels()
+                    if (!res.isSuccessful) error = responseError(res)
+                    else channels = res.body()?.channels.orEmpty()
+                    if (role == "client") {
+                        val fav = service.getFavorites()
+                        if (fav.isSuccessful) favorites = fav.body()?.ids.orEmpty().toSet()
+                    }
+                }
+                "Films" -> {
+                    val res = service.getMovies()
+                    if (!res.isSuccessful) error = responseError(res)
+                    else movies = res.body()?.movies.orEmpty()
+                }
+                "Séries" -> {
+                    val res = service.getSeries()
+                    if (!res.isSuccessful) error = responseError(res)
+                    else series = res.body()?.series.orEmpty()
+                }
+                "Playlists" -> {
+                    val res = service.getPlaylists()
+                    if (!res.isSuccessful) error = responseError(res)
+                    else playlists = res.body()?.playlists.orEmpty()
+                }
+                "Programmes" -> {
+                    val groupsResponse = service.getPrograms()
+                    val channelsResponse = service.getGroupChannels()
+                    if (!groupsResponse.isSuccessful) error = responseError(groupsResponse)
+                    else if (!channelsResponse.isSuccessful) error = responseError(channelsResponse)
+                    else {
+                        programs = groupsResponse.body()?.groups.orEmpty()
+                        programChannels = channelsResponse.body()?.channels.orEmpty()
+                    }
+                }
+                "Clients" -> {
+                    val res = service.getClients()
+                    if (!res.isSuccessful) error = responseError(res)
+                    else clients = res.body()?.clients.orEmpty()
+                }
+                "Sessions" -> {
+                    val res = service.getSessions()
+                    if (!res.isSuccessful) error = responseError(res)
+                    else sessions = res.body()?.sessions.orEmpty()
+                }
+            }
+        } catch (cause: Exception) {
+            error = cause.message ?: "Erreur réseau"
+        } finally {
+            loading = false
+        }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = SnotColors.background
-    ) {
-        if (page == "tv") {
-            PageProgrammeTV(
-                programmeNom = programmeNom,
-                onNomChange = { programmeNom = it },
-                formulaireOuvert = formulaireOuvert,
-                onToggleForm = { formulaireOuvert = true },
-                isEditing = editingId != null,
-                selectedChannels = selectedChannels,
-                onSelectionChange = { selectedChannels = it },
-                onBack = { returnHome() },
-                onSave = {
-                    val channels = selectedChannels.toList()
-                    val id = editingId
-                    if (id == null) {
-                        if (programmeNom.isNotBlank()) {
-                            programmes.add(Programme(nextId++, programmeNom.trim(), channels))
-                            selectedChannels = emptySet()
-                            programmeNom = ""
-                            Toast.makeText(context, "Enregistré : ${channels.size} chaîne(s)", Toast.LENGTH_SHORT).show()
+    suspend fun startLogin() {
+        loading = true
+        error = null
+        try {
+            val appLogin = service.loginApp(LoginRequest(identifier.trim(), password))
+            if (!appLogin.isSuccessful) {
+                error = responseError(appLogin)
+                return
+            }
+            val auth = appLogin.body()
+            if (auth?.token.isNullOrBlank() || auth.role !in listOf("admin", "client")) {
+                error = "Le serveur n’a pas fourni de session valide."
+                return
+            }
+            VpsApiClient.saveAppToken(auth.token!!)
+            if (auth.role == "admin") {
+                val json = JSONObject().put("phone", identifier.trim()).put("password", password)
+                val session = service.loginSession(VpsApiClient.jsonBody(json))
+                if (!session.isSuccessful) {
+                    service.logoutApp()
+                    VpsApiClient.clearAuth()
+                    error = responseError(session)
+                    return
+                }
+            }
+            role = auth.role
+            VpsApiClient.saveRole(auth.role)
+            identifier = ""
+            password = ""
+        } catch (cause: Exception) {
+            error = cause.message ?: "Connexion impossible"
+        } finally {
+            loading = false
+        }
+    }
+
+    suspend fun signOut() {
+        try {
+            service.logoutApp()
+            if (role == "admin") service.logout()
+        } catch (_: Exception) {
+        }
+        VpsApiClient.clearAuth()
+        role = null
+        selectedStream = null
+        selectedClient = null
+    }
+
+    suspend fun play(id: String, title: String) {
+        loading = true
+        error = null
+        try {
+            val response = service.getStreamTicket(id)
+            if (!response.isSuccessful) {
+                error = responseError(response)
+            } else {
+                val ticket = response.body()
+                if (ticket?.playbackUrl.isNullOrBlank()) {
+                    error = "Le serveur n’a pas fourni de lien de lecture."
+                } else {
+                    selectedStream = VpsApiClient.getFullStreamUrl(ticket.playbackUrl!!) to
+                        (ticket.title.ifBlank { title })
+                }
+            }
+        } catch (cause: Exception) {
+            error = cause.message ?: "Lecture impossible"
+        } finally {
+            loading = false
+        }
+    }
+
+    if (selectedStream != null) {
+        BackHandler { selectedStream = null }
+        Surface(Modifier.fillMaxSize(), color = Color.Black) {
+            ExoPlayerView(
+                streamUrl = selectedStream!!.first,
+                title = selectedStream!!.second,
+                onBack = { selectedStream = null }
+            )
+        }
+        return
+    }
+
+    if (role == null) {
+        LoginScreen(
+            identifier = identifier,
+            onIdentifier = { identifier = it },
+            password = password,
+            onPassword = { password = it },
+            loading = loading,
+            error = error,
+            onLogin = { scope.launch { startLogin() } }
+        )
+        return
+    }
+
+    Surface(Modifier.fillMaxSize(), color = background) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("SNOT", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (isAdmin) "Administration · Connecté" else "Télévision · Connecté",
+                        color = Color.LightGray,
+                        fontSize = 14.sp
+                    )
+                }
+                TextButton(onClick = { scope.launch { signOut() } }) {
+                    Text("Déconnexion")
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                tabs.forEach { item ->
+                    if (tab == item) {
+                        Button(onClick = { tab = item; search = "" }, colors = ButtonDefaults.buttonColors(containerColor = accent)) {
+                            Text(item)
                         }
                     } else {
-                        val index = programmes.indexOfFirst { it.id == id }
-                        if (index >= 0) {
-                            val current = programmes[index]
-                            programmes[index] = current.copy(
-                                nom = programmeNom.trim().ifEmpty { current.nom },
-                                chaines = (current.chaines + channels).distinct()
-                            )
-                        }
-                        selectedChannels = emptySet()
-                        Toast.makeText(context, "Enregistré : ${channels.size} chaîne(s)", Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onFinish = {
-                    val id = editingId
-                    if (id == null) {
-                        if (programmeNom.isNotBlank()) {
-                            programmes.add(
-                                Programme(nextId++, programmeNom.trim(), selectedChannels.toList().distinct())
-                            )
-                        }
-                        returnHome("Programme ajouté")
-                    } else {
-                        val index = programmes.indexOfFirst { it.id == id }
-                        if (index >= 0) {
-                            val current = programmes[index]
-                            programmes[index] = current.copy(
-                                nom = programmeNom.trim().ifEmpty { current.nom },
-                                chaines = (current.chaines + selectedChannels).distinct()
-                            )
-                        }
-                        returnHome("Programme modifié")
+                        OutlinedButton(onClick = { tab = item; search = "" }) { Text(item) }
                     }
                 }
-            )
-        } else {
-            PageAccueil(
-                activeTab = activeTab,
-                onTabSelected = { activeTab = it },
-                programmes = programmes,
-                listeVisible = listeVisible,
-                onToggleList = { listeVisible = !listeVisible },
-                onCreate = {
-                    resetForm()
-                    page = "tv"
-                },
-                onEdit = { programme ->
-                    editingId = programme.id
-                    programmeNom = programme.nom
-                    selectedChannels = programme.chaines.toSet()
-                    formulaireOuvert = true
-                    page = "tv"
-                },
-                onDelete = { programme -> programmes.remove(programme) },
-                onLogout = {
-                    Toast.makeText(context, "Déconnexion (démo)", Toast.LENGTH_SHORT).show()
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun PageAccueil(
-    activeTab: String,
-    onTabSelected: (String) -> Unit,
-    programmes: List<Programme>,
-    listeVisible: Boolean,
-    onToggleList: () -> Unit,
-    onCreate: () -> Unit,
-    onEdit: (Programme) -> Unit,
-    onDelete: (Programme) -> Unit,
-    onLogout: () -> Unit
-) {
-    val scrollState = rememberScrollState()
-
-    LaunchedEffect(listeVisible) {
-        if (listeVisible) {
-            delay(80)
-            scrollState.animateScrollTo(scrollState.maxValue)
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 18.dp)
-        ) {
-            Spacer(Modifier.height(18.dp))
-            Header(onLogout)
-            Spacer(Modifier.height(22.dp))
-            NavTabs(activeTab, onTabSelected)
-            Spacer(Modifier.height(26.dp))
-
-            if (activeTab != "Mes programmes") {
-                Text(
-                    text = "Écran « $activeTab » (démo)",
-                    color = Color.White,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(vertical = 32.dp)
-                )
-            } else {
-                Text(
-                    "Mes programmes",
-                    color = Color.White,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold
+            }
+            if (tab in listOf("Direct", "Films", "Séries")) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = { Text("Rechercher") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(0.65f)
                 )
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    "Créez des packs de chaînes réutilisables lors de la création d'un compte client.",
-                    color = SnotColors.secondary,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
-                )
-                Spacer(Modifier.height(22.dp))
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(SnotColors.surface)
-                        .padding(20.dp)
-                ) {
-                    Text(
-                        "Créer un programme",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(15.dp))
-                    SmallPrimaryButton("Programme TV", onCreate)
-                }
-                if (listeVisible) {
-                    Spacer(Modifier.height(26.dp))
-                    Text(
-                        "Programmes enregistrés (${programmes.size})",
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    programmes.forEach { programme ->
-                        ProgrammeRow(programme, onEdit, onDelete)
-                        Spacer(Modifier.height(9.dp))
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-                OutlinedButton(
-                    onClick = onToggleList,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SnotColors.accent),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = SnotColors.accent.copy(alpha = 0.14f),
-                        contentColor = Color.White
-                    )
-                ) {
-                    Text("Liste de programmes", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
             }
-            Spacer(Modifier.height(20.dp))
-        }
-        SystemNavBar()
-    }
-}
-
-@Composable
-private fun ProgrammeRow(
-    programme: Programme,
-    onEdit: (Programme) -> Unit,
-    onDelete: (Programme) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(SnotColors.surface)
-            .padding(horizontal = 13.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                programme.nom,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                "${programme.chaines.size} chaîne(s)",
-                color = SnotColors.secondary,
-                fontSize = 11.sp
-            )
-        }
-        SmallOutlineButton("Modifier", SnotColors.secondary, onClick = { onEdit(programme) })
-        Spacer(Modifier.width(6.dp))
-        SmallOutlineButton("Supprimer", SnotColors.danger, onClick = { onDelete(programme) })
-    }
-}
-
-@Composable
-private fun PageProgrammeTV(
-    programmeNom: String,
-    onNomChange: (String) -> Unit,
-    formulaireOuvert: Boolean,
-    onToggleForm: () -> Unit,
-    isEditing: Boolean,
-    selectedChannels: Set<String>,
-    onSelectionChange: (Set<String>) -> Unit,
-    onBack: () -> Unit,
-    onSave: () -> Unit,
-    onFinish: () -> Unit
-) {
-    var folderQuery by remember { mutableStateOf("") }
-    var channelQuery by remember { mutableStateOf("") }
-    var activeFolder by remember { mutableStateOf<String?>(null) }
-    val visibleFolders = DOSSIERS.filter { it.nom.contains(folderQuery, ignoreCase = true) }
-    val folderChannels = DOSSIERS.firstOrNull { it.nom == activeFolder }?.chaines
-    val availableChannels = (folderChannels ?: CATALOGUE)
-        .filter { it.contains(channelQuery, ignoreCase = true) }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-        ) {
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SmallOutlineButton("← Retour", SnotColors.secondary, onClick = onBack)
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    "Programme TV",
-                    color = Color.White,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Spacer(Modifier.height(17.dp))
-
-            if (!formulaireOuvert) {
-                SmallPrimaryButton("Ajouter programme", onToggleForm)
-            } else {
-                SmallPrimaryButton(
-                    when {
-                        programmeNom.isBlank() -> "Ajouter programme"
-                        isEditing -> "Terminer"
-                        else -> "Ajouter"
-                    },
-                    onClick = {
-                        if (programmeNom.isNotBlank()) onFinish() else onToggleForm()
+            error?.let { Text(it, color = Color(0xFFFF7777), modifier = Modifier.padding(vertical = 8.dp)) }
+            if (loading) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else when (tab) {
+                "Direct" -> ChannelGrid(
+                    channels.filter { it.name.contains(search, true) || it.group.orEmpty().contains(search, true) },
+                    favorites,
+                    isAdmin,
+                    onPlay = { channel -> scope.launch { play(channel.id, channel.name) } },
+                    onFavorite = { channel ->
+                        scope.launch {
+                            try {
+                                val response = service.toggleFavorite(
+                                    VpsApiClient.jsonBody(JSONObject().put("channelId", channel.id))
+                                )
+                                if (response.isSuccessful) favorites = response.body()?.ids.orEmpty().toSet()
+                                else error = responseError(response)
+                            } catch (cause: Exception) {
+                                error = cause.message ?: "Impossible de modifier les favoris"
+                            }
+                        }
                     }
                 )
-                Spacer(Modifier.height(12.dp))
-                ChampTexte(
-                    value = programmeNom,
-                    onValueChange = onNomChange,
-                    placeholder = "Nom du programme"
+                "Films" -> CatalogGrid(
+                    movies.filter { it.title.contains(search, true) || it.group.orEmpty().contains(search, true) },
+                    onSelect = { item -> scope.launch { play(item.id, item.title) } }
                 )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "${selectedChannels.size} chaîne(s) sélectionnée(s)",
-                    color = SnotColors.secondary,
-                    fontSize = 13.sp
-                )
-                if (selectedChannels.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    SmallOutlineButton(
-                        "Enregistrer",
-                        SnotColors.accent,
-                        enabled = isEditing || programmeNom.isNotBlank(),
-                        onClick = onSave
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(21.dp))
-            Text(
-                "Dossiers de chaînes",
-                color = Color.White,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(10.dp))
-            ChampTexte(
-                value = folderQuery,
-                onValueChange = { folderQuery = it },
-                placeholder = "Rechercher un dossier"
-            )
-            Spacer(Modifier.height(8.dp))
-            visibleFolders.forEach { folder ->
-                val isActive = activeFolder == folder.nom
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isActive) SnotColors.accent.copy(alpha = 0.14f) else SnotColors.surface)
-                        .border(
-                            1.dp,
-                            if (isActive) SnotColors.accent else SnotColors.border,
-                            RoundedCornerShape(14.dp)
+                "Séries" -> {
+                    if (seriesDetail == null) {
+                        CatalogGrid(
+                            series.filter { it.title.contains(search, true) || it.group.orEmpty().contains(search, true) },
+                            onSelect = { item ->
+                                scope.launch {
+                                    loading = true
+                                    try {
+                                        val result = service.getSeriesDetail(item.id)
+                                        if (result.isSuccessful) seriesDetail = result.body()
+                                        else error = responseError(result)
+                                    } catch (cause: Exception) {
+                                        error = cause.message ?: "Impossible de charger la série"
+                                    } finally {
+                                        loading = false
+                                    }
+                                }
+                            }
                         )
-                        .clickable {
-                            activeFolder = if (isActive) null else folder.nom
-                            channelQuery = ""
+                    } else {
+                        SeriesEpisodes(
+                            detail = seriesDetail!!,
+                            onBack = { seriesDetail = null },
+                            onPlay = { episode -> scope.launch { play(episode.id, episode.title) } }
+                        )
+                    }
+                }
+                "Playlists" -> AdminPlaylists(
+                    playlists = playlists,
+                    onAdd = { showAddPlaylist = true },
+                    onRefresh = { playlist ->
+                        scope.launch {
+                            loading = true
+                            try {
+                                val res = service.refreshPlaylist(playlist.id)
+                                if (!res.isSuccessful) error = responseError(res)
+                                refresh++
+                            } catch (cause: Exception) {
+                                error = cause.message ?: "Rafraîchissement impossible"
+                            } finally {
+                                loading = false
+                            }
                         }
-                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                    },
+                    onDelete = { playlist ->
+                        scope.launch {
+                            try {
+                                val res = service.deletePlaylist(playlist.id)
+                                if (!res.isSuccessful) error = responseError(res) else refresh++
+                            } catch (cause: Exception) {
+                                error = cause.message ?: "Suppression impossible"
+                            }
+                        }
+                    }
+                )
+                "Programmes" -> AdminPrograms(
+                    programs = programs,
+                    onAdd = {
+                        editedProgram = null
+                        programName = ""
+                        selectedProgramChannels = emptySet()
+                        showProgramDialog = true
+                    },
+                    onEdit = { program ->
+                        editedProgram = program
+                        programName = program.name
+                        selectedProgramChannels = program.channels.toSet()
+                        showProgramDialog = true
+                    },
+                    onDelete = { program ->
+                        scope.launch {
+                            try {
+                                val res = service.deleteProgram(program.id)
+                                if (!res.isSuccessful) error = responseError(res) else refresh++
+                            } catch (cause: Exception) {
+                                error = cause.message ?: "Suppression impossible"
+                            }
+                        }
+                    }
+                )
+                "Clients" -> if (selectedClient == null) {
+                    AdminClients(
+                        clients = clients,
+                        onAdd = { showAddClient = true },
+                        onAction = { client, action ->
+                            scope.launch {
+                                try {
+                                    val res = when (action) {
+                                        "delete" -> service.deleteClient(client.id)
+                                        "test24h" -> service.updateClient(client.id, VpsApiClient.jsonBody(JSONObject().put("action", "test24h")))
+                                        "months" -> service.updateClient(client.id, VpsApiClient.jsonBody(JSONObject().put("months", 1)))
+                                        "vod" -> service.updateClient(client.id, VpsApiClient.jsonBody(JSONObject().put("vodEnabled", !client.vodEnabled)))
+                                        else -> return@launch
+                                    }
+                                    if (!res.isSuccessful) error = responseError(res) else refresh++
+                                } catch (cause: Exception) {
+                                    error = cause.message ?: "Action impossible"
+                                }
+                            }
+                        },
+                        onResetPassword = { resetClient = it },
+                        onChannels = { client ->
+                            scope.launch {
+                                loading = true
+                                error = null
+                                try {
+                                    val res = service.getClientChannels(client.id)
+                                    if (!res.isSuccessful) error = responseError(res) else {
+                                        selectedClient = client
+                                        clientChannels = res.body()?.channels.orEmpty()
+                                        assignedUrls = clientChannels.filter { it.url != null && it.allowed == true }
+                                            .mapNotNull { it.url }.toSet()
+                                    }
+                                } catch (cause: Exception) {
+                                    error = cause.message ?: "Impossible de charger les chaînes"
+                                } finally {
+                                    loading = false
+                                }
+                            }
+                        }
+                    )
+                } else {
+                    ChannelAssignments(
+                        client = selectedClient!!,
+                        channels = clientChannels,
+                        assigned = assignedUrls,
+                        onToggle = { url -> assignedUrls = if (url in assignedUrls) assignedUrls - url else assignedUrls + url },
+                        onBack = { selectedClient = null },
+                        onSave = {
+                            scope.launch {
+                                loading = true
+                                try {
+                                    val json = JSONObject().put("urls", JSONArray(assignedUrls.toList()))
+                                    val res = service.setClientChannels(selectedClient!!.id, VpsApiClient.jsonBody(json))
+                                    if (!res.isSuccessful) error = responseError(res)
+                                    else {
+                                        selectedClient = null
+                                        refresh++
+                                    }
+                                } catch (cause: Exception) {
+                                    error = cause.message ?: "Impossible d’enregistrer les chaînes"
+                                } finally {
+                                    loading = false
+                                }
+                            }
+                        }
+                    )
+                }
+                "Sessions" -> AdminSessions(
+                    sessions = sessions,
+                    onRevoke = { session ->
+                        scope.launch {
+                            try {
+                                val res = service.revokeSession(session.jti)
+                                if (!res.isSuccessful) error = responseError(res) else refresh++
+                            } catch (cause: Exception) {
+                                error = cause.message ?: "Révocation impossible"
+                            }
+                        }
+                    },
+                    onRevokeOthers = {
+                        scope.launch {
+                            try {
+                                val res = service.revokeOtherSessions()
+                                if (!res.isSuccessful) error = responseError(res) else refresh++
+                            } catch (cause: Exception) {
+                                error = cause.message ?: "Révocation impossible"
+                            }
+                        }
+                    }
+                )
+                else -> Unit
+            }
+        }
+    }
+
+    if (showAddPlaylist) {
+        PlaylistDialog(
+            type = playlistType,
+            onType = { playlistType = it },
+            name = playlistName,
+            onName = { playlistName = it },
+            server = playlistServer,
+            onServer = { playlistServer = it },
+            username = playlistUsername,
+            onUsername = { playlistUsername = it },
+            password = playlistPassword,
+            onPassword = { playlistPassword = it },
+            url = playlistUrl,
+            onUrl = { playlistUrl = it },
+            text = playlistText,
+            onText = { playlistText = it },
+            busy = loading,
+            onDismiss = { showAddPlaylist = false },
+            onSave = {
+                scope.launch {
+                    loading = true
+                    error = null
+                    try {
+                        val body = JSONObject().put("type", playlistType).put("name", playlistName)
+                        when (playlistType) {
+                            "api" -> body.put("server", playlistServer).put("username", playlistUsername).put("password", playlistPassword)
+                            "url" -> body.put("url", playlistUrl)
+                            "text" -> body.put("text", playlistText)
+                        }
+                        val res = service.createPlaylist(VpsApiClient.jsonBody(body))
+                        if (!res.isSuccessful) error = responseError(res) else {
+                            showAddPlaylist = false
+                            playlistName = ""; playlistServer = ""; playlistUsername = ""
+                            playlistPassword = ""; playlistUrl = ""; playlistText = ""
+                            refresh++
+                        }
+                    } catch (cause: Exception) {
+                        error = cause.message ?: "Création impossible"
+                    } finally {
+                        loading = false
+                    }
+                }
+            }
+        )
+    }
+
+    if (showAddClient) {
+        ClientDialog(
+            name = clientName,
+            onName = { clientName = it },
+            email = clientEmail,
+            onEmail = { clientEmail = it },
+            phone = clientPhone,
+            onPhone = { clientPhone = it },
+            password = clientPassword,
+            onPassword = { clientPassword = it },
+            months = clientMonths,
+            onMonths = { clientMonths = it },
+            busy = loading,
+            onDismiss = { showAddClient = false },
+            onSave = {
+                scope.launch {
+                    loading = true
+                    error = null
+                    try {
+                        val body = JSONObject()
+                            .put("name", clientName)
+                            .put("email", clientEmail)
+                            .put("phone", clientPhone)
+                            .put("password", clientPassword)
+                            .put("months", clientMonths.toIntOrNull() ?: 1)
+                        val res = service.createClient(VpsApiClient.jsonBody(body))
+                        if (!res.isSuccessful) error = responseError(res) else {
+                            showAddClient = false
+                            clientName = ""; clientEmail = ""; clientPhone = ""; clientPassword = ""
+                            refresh++
+                        }
+                    } catch (cause: Exception) {
+                        error = cause.message ?: "Création impossible"
+                    } finally {
+                        loading = false
+                    }
+                }
+            }
+        )
+    }
+
+    if (showProgramDialog) {
+        ProgramDialog(
+            name = programName,
+            onName = { programName = it },
+            channels = programChannels,
+            selected = selectedProgramChannels,
+            onToggle = { url ->
+                selectedProgramChannels = if (url in selectedProgramChannels) {
+                    selectedProgramChannels - url
+                } else {
+                    selectedProgramChannels + url
+                }
+            },
+            busy = loading,
+            onDismiss = { showProgramDialog = false },
+            onSave = {
+                scope.launch {
+                    loading = true
+                    error = null
+                    try {
+                        val payload = JSONObject()
+                            .put("name", programName.trim())
+                            .put("channels", JSONArray(selectedProgramChannels.toList()))
+                        val response = editedProgram?.let {
+                            service.updateProgram(it.id, VpsApiClient.jsonBody(payload))
+                        } ?: service.createProgram(VpsApiClient.jsonBody(payload))
+                        if (!response.isSuccessful) error = responseError(response) else {
+                            showProgramDialog = false
+                            refresh++
+                        }
+                    } catch (cause: Exception) {
+                        error = cause.message ?: "Enregistrement impossible"
+                    } finally {
+                        loading = false
+                    }
+                }
+            }
+        )
+    }
+
+    resetClient?.let { client ->
+        AlertDialog(
+            onDismissRequest = { resetClient = null; resetPassword = "" },
+            title = { Text("Réinitialiser le mot de passe") },
+            text = {
+                Field("Nouveau mot de passe (6 caractères min.)", resetPassword, { resetPassword = it }, secret = true)
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            loading = true
+                            try {
+                                val body = JSONObject().put("password", resetPassword)
+                                val response = service.resetClientPassword(client.id, VpsApiClient.jsonBody(body))
+                                if (!response.isSuccessful) error = responseError(response)
+                                else {
+                                    resetClient = null
+                                    resetPassword = ""
+                                }
+                            } catch (cause: Exception) {
+                                error = cause.message ?: "Réinitialisation impossible"
+                            } finally {
+                                loading = false
+                            }
+                        }
+                    },
+                    enabled = !loading && resetPassword.length >= 6
+                ) { Text("Enregistrer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { resetClient = null; resetPassword = "" }) { Text("Annuler") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun LoginScreen(
+    identifier: String,
+    onIdentifier: (String) -> Unit,
+    password: String,
+    onPassword: (String) -> Unit,
+    loading: Boolean,
+    error: String?,
+    onLogin: () -> Unit
+) {
+    Surface(Modifier.fillMaxSize(), color = background) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text("SNOT", fontSize = 42.sp, fontWeight = FontWeight.Bold)
+            Text("Connexion à votre compte", color = Color.LightGray)
+            Spacer(Modifier.height(24.dp))
+            OutlinedTextField(identifier, onIdentifier, label = { Text("Téléphone ou adresse MAC") }, singleLine = true)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                password, onPassword, label = { Text("Mot de passe") },
+                visualTransformation = PasswordVisualTransformation(), singleLine = true
+            )
+            error?.let { Text(it, color = Color(0xFFFF7777), modifier = Modifier.padding(12.dp)) }
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = onLogin, enabled = !loading && identifier.isNotBlank() && password.isNotBlank()) {
+                if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Text("Se connecter")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelGrid(
+    channels: List<ChannelDto>,
+    favorites: Set<String>,
+    isAdmin: Boolean,
+    onPlay: (ChannelDto) -> Unit,
+    onFavorite: (ChannelDto) -> Unit
+) {
+    if (channels.isEmpty()) {
+        EmptyMessage("Aucune chaîne disponible. Vérifiez la playlist et les droits du compte.")
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(190.dp),
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(channels, key = { it.id }) { channel ->
+            Surface(
+                onClick = { onPlay(channel) },
+                shape = MaterialTheme.shapes.large,
+                color = panel,
+                border = BorderStroke(1.dp, Color(0xFF303645))
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(
+                            model = channel.logo,
+                            contentDescription = null,
+                            modifier = Modifier.size(48.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(channel.name, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                            Text(channel.group.orEmpty(), color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
+                        }
+                        if (!isAdmin) {
+                            TextButton(onClick = { onFavorite(channel) }) {
+                                Text(if (channel.id in favorites) "★" else "☆", fontSize = 20.sp)
+                            }
+                        }
+                    }
+                    Text("▶  Lire", color = Color(0xFFB8B1FF), modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogGrid(
+    items: List<com.snotv.nativeapp.CatalogItemDto>,
+    onSelect: (com.snotv.nativeapp.CatalogItemDto) -> Unit
+) {
+    if (items.isEmpty()) {
+        EmptyMessage("Aucun contenu dans cette catégorie.")
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(170.dp),
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(items, key = { it.id }) { item ->
+            Surface(
+                onClick = { onSelect(item) },
+                shape = MaterialTheme.shapes.large,
+                color = panel,
+                border = BorderStroke(1.dp, Color(0xFF303645))
+            ) {
+                Column {
+                    AsyncImage(
+                        model = item.logo,
+                        contentDescription = item.title,
+                        modifier = Modifier.fillMaxWidth().height(170.dp),
+                        contentScale = ContentScale.Crop
+                    )
+                    Column(Modifier.padding(12.dp)) {
+                        Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                        Text(listOfNotNull(item.group, item.year).joinToString(" · "), color = Color.LightGray, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesEpisodes(
+    detail: SeriesDetailResponse,
+    onBack: () -> Unit,
+    onPlay: (com.snotv.nativeapp.EpisodeDto) -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("← Séries") }
+            Text(detail.title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        }
+        detail.error?.let { Text(it, color = Color(0xFFFF7777)) }
+        detail.plot?.let { Text(it, color = Color.LightGray, modifier = Modifier.padding(bottom = 10.dp)) }
+        LazyColumn {
+            detail.seasons.forEach { season ->
+                item { Text("Saison ${season.season}", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 8.dp)) }
+                items(season.episodes, key = { it.id }) { episode ->
+                    OutlinedButton(
+                        onClick = { onPlay(episode) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                    ) {
+                        Text("Épisode ${episode.num} · ${episode.title}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminPlaylists(
+    playlists: List<PlaylistDto>,
+    onAdd: () -> Unit,
+    onRefresh: (PlaylistDto) -> Unit,
+    onDelete: (PlaylistDto) -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        Button(onClick = onAdd) { Text("Ajouter une playlist") }
+        if (playlists.isEmpty()) EmptyMessage("Aucune playlist enregistrée.")
+        LazyColumn {
+            items(playlists, key = { it.id }) { playlist ->
+                Surface(
+                    color = panel,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(playlist.name, fontWeight = FontWeight.Bold)
+                            Text("${playlist.type} · ${playlist.channelCount} chaînes · ${playlist.movieCount} films · ${playlist.seriesCount} séries", color = Color.LightGray, fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { onRefresh(playlist) }) { Text("Actualiser") }
+                        TextButton(onClick = { onDelete(playlist) }) { Text("Supprimer", color = Color(0xFFFF7777)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminClients(
+    clients: List<ClientDto>,
+    onAdd: () -> Unit,
+    onAction: (ClientDto, String) -> Unit,
+    onResetPassword: (ClientDto) -> Unit,
+    onChannels: (ClientDto) -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        Button(onClick = onAdd) { Text("Créer un compte client") }
+        if (clients.isEmpty()) EmptyMessage("Aucun compte client.")
+        LazyColumn {
+            items(clients, key = { it.id }) { client ->
+                Surface(color = panel, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(client.name?.ifBlank { client.phone } ?: client.phone, fontWeight = FontWeight.Bold)
+                        Text("${client.phone} · ${client.channelCount} chaînes · ${if (client.vodEnabled) "VOD activée" else "VOD désactivée"}", color = Color.LightGray, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { onChannels(client) }) { Text("Chaînes") }
+                            TextButton(onClick = { onAction(client, "months") }) { Text("+1 mois") }
+                            TextButton(onClick = { onAction(client, "test24h") }) { Text("Test 24 h") }
+                            TextButton(onClick = { onAction(client, "vod") }) { Text("VOD") }
+                            TextButton(onClick = { onResetPassword(client) }) { Text("Mot de passe") }
+                            TextButton(onClick = { onAction(client, "delete") }) { Text("Supprimer", color = Color(0xFFFF7777)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminPrograms(
+    programs: List<ProgramDto>,
+    onAdd: () -> Unit,
+    onEdit: (ProgramDto) -> Unit,
+    onDelete: (ProgramDto) -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        Button(onClick = onAdd) { Text("Créer un pack de chaînes") }
+        if (programs.isEmpty()) EmptyMessage("Aucun pack enregistré.")
+        LazyColumn {
+            items(programs, key = { it.id }) { program ->
+                Surface(
+                    color = panel,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(program.name, fontWeight = FontWeight.Bold)
+                            Text("${program.channels.size} chaîne(s)", color = Color.LightGray, fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { onEdit(program) }) { Text("Modifier") }
+                        TextButton(onClick = { onDelete(program) }) { Text("Supprimer", color = Color(0xFFFF7777)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminSessions(
+    sessions: List<SessionDto>,
+    onRevoke: (SessionDto) -> Unit,
+    onRevokeOthers: () -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        Button(onClick = onRevokeOthers) { Text("Révoquer les autres sessions") }
+        if (sessions.isEmpty()) EmptyMessage("Aucune session web active.")
+        LazyColumn {
+            items(sessions, key = { it.jti }) { session ->
+                Surface(color = panel, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(session.device ?: "Appareil inconnu", fontWeight = FontWeight.Bold)
+                            Text("${session.ip ?: "IP inconnue"} · ${session.createdAt.orEmpty()}", color = Color.LightGray, fontSize = 12.sp)
+                        }
+                        if (session.current) {
+                            Text("Session actuelle", color = Color(0xFFB8B1FF))
+                        } else {
+                            TextButton(onClick = { onRevoke(session) }) { Text("Révoquer") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgramDialog(
+    name: String,
+    onName: (String) -> Unit,
+    channels: List<ChannelDto>,
+    selected: Set<String>,
+    onToggle: (String) -> Unit,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pack de chaînes") },
+        text = {
+            Column {
+                Field("Nom", name, onName)
+                Text("${selected.size} chaînes sélectionnées", color = Color.LightGray)
+                LazyColumn(Modifier.height(340.dp)) {
+                    items(channels, key = { it.url ?: it.id }) { channel ->
+                        val url = channel.url ?: return@items
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.Checkbox(
+                                checked = url in selected,
+                                onCheckedChange = { onToggle(url) }
+                            )
+                            Text(channel.name, modifier = Modifier.weight(1f), maxLines = 1)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = onSave, enabled = !busy && name.isNotBlank()) { Text("Enregistrer") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
+    )
+}
+
+@Composable
+private fun ChannelAssignments(
+    client: ClientDto,
+    channels: List<ChannelDto>,
+    assigned: Set<String>,
+    onToggle: (String) -> Unit,
+    onBack: () -> Unit,
+    onSave: () -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("← Retour") }
+            Text("Chaînes de ${client.name ?: client.phone}", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            Spacer(Modifier.weight(1f))
+            Button(onClick = onSave) { Text("Enregistrer (${assigned.size})") }
+        }
+        LazyColumn {
+            items(channels, key = { it.url ?: it.id }) { channel ->
+                val url = channel.url ?: return@items
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "📁 ${folder.nom} (${folder.chaines.size} chaîne(s))",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        if (isActive) "▼ voir en bas" else "▶",
-                        color = if (isActive) SnotColors.accent else SnotColors.secondary,
-                        fontSize = 11.sp
-                    )
+                    androidx.compose.material3.Checkbox(checked = url in assigned, onCheckedChange = { onToggle(url) })
+                    Text(channel.name, modifier = Modifier.weight(1f))
+                    Text(channel.group.orEmpty(), color = Color.LightGray, fontSize = 12.sp)
                 }
             }
+        }
+    }
+}
 
-            Spacer(Modifier.height(20.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        activeFolder?.let { "Chaînes du dossier « $it »" } ?: "Chaînes disponibles",
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "${selectedChannels.size} chaîne(s) cochée(s)",
-                        color = SnotColors.secondary,
-                        fontSize = 11.sp
-                    )
-                }
-                if (activeFolder != null) {
-                    SmallOutlineButton("✕ tout afficher", SnotColors.secondary) {
-                        activeFolder = null
-                        channelQuery = ""
+@Composable
+private fun PlaylistDialog(
+    type: String,
+    onType: (String) -> Unit,
+    name: String,
+    onName: (String) -> Unit,
+    server: String,
+    onServer: (String) -> Unit,
+    username: String,
+    onUsername: (String) -> Unit,
+    password: String,
+    onPassword: (String) -> Unit,
+    url: String,
+    onUrl: (String) -> Unit,
+    text: String,
+    onText: (String) -> Unit,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ajouter une playlist") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("api", "url", "text").forEach { kind ->
+                        TextButton(onClick = { onType(kind) }) {
+                            Text(if (kind == type) "● ${kind.uppercase()}" else kind.uppercase())
+                        }
                     }
                 }
-            }
-            Spacer(Modifier.height(9.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                SmallOutlineButton("Tout cocher", SnotColors.accent) {
-                    onSelectionChange(selectedChannels + availableChannels)
-                }
-                SmallOutlineButton("Tout décocher", SnotColors.secondary) {
-                    onSelectionChange(emptySet())
-                }
-            }
-            Spacer(Modifier.height(9.dp))
-            ChampTexte(
-                value = channelQuery,
-                onValueChange = { channelQuery = it },
-                placeholder = "Rechercher une chaîne"
-            )
-            Spacer(Modifier.height(10.dp))
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(
-                        (((LocalConfiguration.current.screenWidthDp - 53).coerceAtLeast(0) * 0.75f) + 14f)
-                            .coerceAtLeast(230f).dp
-                    ),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
-                userScrollEnabled = true
-            ) {
-                items(availableChannels) { channel ->
-                    CarreauChaine(
-                        channel = channel,
-                        index = CATALOGUE.indexOf(channel).coerceAtLeast(0),
-                        selected = channel in selectedChannels,
-                        onClick = {
-                            onSelectionChange(
-                                if (channel in selectedChannels) selectedChannels - channel
-                                else selectedChannels + channel
-                            )
-                        }
-                    )
+                Field("Nom", name, onName)
+                when (type) {
+                    "api" -> {
+                        Field("Serveur Xtream", server, onServer)
+                        Field("Identifiant", username, onUsername)
+                        Field("Mot de passe", password, onPassword, secret = true)
+                    }
+                    "url" -> Field("URL M3U", url, onUrl)
+                    else -> Field("Contenu M3U", text, onText, lines = 4)
                 }
             }
-            Spacer(Modifier.height(18.dp))
-        }
-        SystemNavBar()
-    }
-}
-
-@Composable
-private fun CarreauChaine(
-    channel: String,
-    index: Int,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val transition = rememberInfiniteTransition(label = "channel-preview")
-    val animation by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200 + (index % 4) * 250, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "preview-position"
+        },
+        confirmButton = { Button(onClick = onSave, enabled = !busy) { Text(if (busy) "Import…" else "Ajouter et importer") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
     )
-    val hue = ((index * 47) % 360).toFloat()
-    val colorA = Color.hsv(hue, 0.72f, 0.7f)
-    val colorB = Color.hsv((hue + 105f) % 360f, 0.78f, 0.35f)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(SnotColors.surface)
-            .border(
-                1.dp,
-                if (selected) SnotColors.accent else SnotColors.border,
-                RoundedCornerShape(12.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(5.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(9.dp))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(colorA, colorB, colorA),
-                            start = Offset(animation * 260f, 0f),
-                            end = Offset(260f - animation * 130f, 240f)
-                        )
-                    )
-            )
-            Text(
-                "▶",
-                color = Color.White.copy(alpha = 0.94f),
-                fontSize = 17.sp,
-                modifier = Modifier.align(Alignment.Center)
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(3.dp)
-                    .size(17.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) SnotColors.accent else Color(0x990A0A0C))
-                    .border(
-                        1.dp,
-                        if (selected) SnotColors.accent else SnotColors.secondary,
-                        CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (selected) {
-                    Text("✓", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        Text(
-            channel,
-            color = Color.White,
-            fontSize = 9.5.sp,
-            lineHeight = 11.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp)
-                .padding(top = 3.dp)
-        )
-    }
 }
 
 @Composable
-private fun Header(onLogout: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(46.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(SnotColors.accent),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("▶", color = Color.White, fontSize = 19.sp)
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text("SNOT", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "ADMINISTRATEUR",
-                color = SnotColors.gold,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.1.sp
-            )
-        }
-        SmallOutlineButton("Déconnexion", SnotColors.secondary, onClick = onLogout)
-    }
-}
-
-@Composable
-private fun NavTabs(activeTab: String, onTabSelected: (String) -> Unit) {
-    val tabs = listOf("Accueil", "Playlists", "Mes programmes", "Clients")
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            tabs.forEach { tab ->
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onTabSelected(tab) }
-                        .padding(horizontal = 7.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        tab,
-                        color = if (tab == activeTab) Color.White else SnotColors.secondary,
-                        fontSize = 12.sp,
-                        fontWeight = if (tab == activeTab) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-        Box(
-            modifier = Modifier
-                .padding(top = 4.dp)
-                .width(230.dp)
-                .height(5.dp)
-                .clip(RoundedCornerShape(50))
-                .background(SnotColors.navIndicator)
-        )
-    }
-}
-
-@Composable
-private fun ChampTexte(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String
+private fun ClientDialog(
+    name: String,
+    onName: (String) -> Unit,
+    email: String,
+    onEmail: (String) -> Unit,
+    phone: String,
+    onPhone: (String) -> Unit,
+    password: String,
+    onPassword: (String) -> Unit,
+    months: String,
+    onMonths: (String) -> Unit,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SnotColors.field)
-            .border(1.dp, SnotColors.border, RoundedCornerShape(12.dp))
-            .padding(horizontal = 13.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box {
-            if (value.isEmpty()) {
-                Text(placeholder, color = SnotColors.secondary, fontSize = 13.sp)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Créer un compte client") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Field("Nom", name, onName)
+                Field("E-mail", email, onEmail)
+                Field("Téléphone", phone, onPhone)
+                Field("Mot de passe (6 caractères min.)", password, onPassword, secret = true)
+                Field("Durée en mois (1 à 12)", months, onMonths)
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
+        },
+        confirmButton = { Button(onClick = onSave, enabled = !busy) { Text("Créer") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
+    )
 }
 
 @Composable
-private fun SmallPrimaryButton(label: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = SnotColors.accent, contentColor = Color.White)
-    ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun SmallOutlineButton(
+private fun Field(
     label: String,
-    color: Color,
-    enabled: Boolean = true,
-    onClick: () -> Unit
+    value: String,
+    onValue: (String) -> Unit,
+    secret: Boolean = false,
+    lines: Int = 1
 ) {
-    OutlinedButton(
-        onClick = onClick,
-        enabled = enabled,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 5.dp),
-        shape = RoundedCornerShape(10.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, color),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = color)
-    ) {
-        Text(label, fontSize = 11.sp, maxLines = 1)
-    }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValue,
+        label = { Text(label) },
+        singleLine = lines == 1,
+        minLines = lines,
+        visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+    )
 }
 
 @Composable
-private fun SystemNavBar() {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(35.dp)
-            .background(SnotColors.background),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Canvas(modifier = Modifier.size(14.dp)) {
-            drawRect(
-                color = SnotColors.systemNav,
-                topLeft = Offset(size.width * 0.15f, size.height * 0.15f),
-                size = Size(size.width * 0.7f, size.height * 0.7f),
-                style = Stroke(width = 1.5.dp.toPx())
-            )
-        }
-        Spacer(Modifier.width(40.dp))
-        Canvas(modifier = Modifier.size(14.dp)) {
-            drawCircle(
-                color = SnotColors.systemNav,
-                radius = size.minDimension * 0.36f,
-                style = Stroke(width = 1.5.dp.toPx())
-            )
-        }
-        Spacer(Modifier.width(40.dp))
-        Canvas(modifier = Modifier.size(14.dp)) {
-            val path = Path().apply {
-                moveTo(size.width / 2f, size.height * 0.15f)
-                lineTo(size.width * 0.85f, size.height * 0.82f)
-                lineTo(size.width * 0.15f, size.height * 0.82f)
-                close()
-            }
-            drawPath(path, color = SnotColors.systemNav, style = Stroke(width = 1.5.dp.toPx()))
-        }
+private fun EmptyMessage(message: String) {
+    Box(Modifier.fillMaxSize().padding(30.dp), contentAlignment = Alignment.Center) {
+        Text(message, color = Color.LightGray, fontSize = 18.sp)
     }
 }

@@ -22,8 +22,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.ui.PlayerView
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -45,16 +45,12 @@ fun ExoPlayerView(
     val exoPlayer = remember(context, streamUrl) {
         ExoPlayer.Builder(context).build().apply {
             val dataSourceFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("CanalPlusSport/5.12.0 (Android TV; SDK 30; Build/RP1A.200720.011)")
+                .setUserAgent(Config.DESKTOP_UA)
 
             val mediaItem = MediaItem.fromUri(Uri.parse(streamUrl))
-            val mediaSource = if (streamUrl.contains(".m3u8")) {
-                HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-            } else {
-                // Flux direct ou MPEG-TS (.ts)
-                HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-            }
-
+            val mediaSource = DefaultMediaSourceFactory(context)
+                .setDataSourceFactory(dataSourceFactory)
+                .createMediaSource(mediaItem)
             setMediaSource(mediaSource)
             prepare()
             playWhenReady = true

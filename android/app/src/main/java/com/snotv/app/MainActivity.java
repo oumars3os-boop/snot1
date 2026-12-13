@@ -42,6 +42,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(VlcPlayerPlugin.class);
         registerPlugin(AdminProgramsPlugin.class);
         registerPlugin(AuthSessionBridgePlugin.class);
+        registerPlugin(SystemYouTubePlugin.class);
         super.onCreate(savedInstanceState);
 
         configureWebViewForSession();

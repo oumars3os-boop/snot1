@@ -21,6 +21,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -114,6 +115,10 @@ public class VlcPlayerManager {
     private ListView channelList;
     private ChannelAdapter channelAdapter;
     private TextView statusOverlay;
+    private LinearLayout bufferOverlay;
+    private TextView bufferStatusText;
+    private ProgressBar networkBufferBar;
+    private ProgressBar playbackReadyBar;
     private View webView;
     private Runnable onClose;
     private ChannelSelectionListener channelSelectionListener;
@@ -134,12 +139,15 @@ public class VlcPlayerManager {
     private boolean playbackFailureReported;
     private boolean networkAvailable = true;
     private boolean hasVideoOutput;
+    private boolean networkStallDetected;
     private long lastPlaybackTimeMs = -1;
     private long lastPlaybackProgressAt;
     private long nextRecoveryAttemptAt;
     private Runnable numberInputCommit;
     private Runnable overlayTimeout;
     private Runnable playbackHealthCheck;
+    private Runnable networkLossTimeout;
+    private int networkBufferPercent;
 
     public VlcPlayerManager(Context context) {
         activity = (Activity) context;
@@ -147,6 +155,8 @@ public class VlcPlayerManager {
         options.add("--no-drop-late-frames");
         options.add("--no-skip-frames");
         options.add("--rtsp-tcp");
+        options.add("--network-caching=30000");
+        options.add("--live-caching=30000");
         libVLC = new LibVLC(context, options);
         createMediaPlayer(0);
     }
@@ -171,11 +181,14 @@ public class VlcPlayerManager {
             long playbackTimeMs = eventType == MediaPlayer.Event.TimeChanged
                 ? event.getTimeChanged()
                 : -1;
+            int bufferPercent = eventType == MediaPlayer.Event.Buffering
+                ? Math.max(0, Math.min(100, Math.round(event.getBuffering())))
+                : -1;
             activity.runOnUiThread(() -> {
                 if (generation == playbackGeneration
                     && attempt == playbackEventAttempt
                     && eventPlayer == mediaPlayer) {
-                    handlePlaybackEvent(eventType, voutCount, playbackTimeMs);
+                    handlePlaybackEvent(eventType, voutCount, playbackTimeMs, bufferPercent);
                 }
             });
         });
@@ -207,6 +220,10 @@ public class VlcPlayerManager {
         }
         playbackAttempt = 0;
         playbackFailureReported = false;
+        hasVideoOutput = false;
+        networkStallDetected = false;
+        networkBufferPercent = 0;
+        updateBufferOverlay();
         createMediaPlayer(playbackGeneration);
         onClose = closeListener;
         channelSelectionListener = selectionListener;
@@ -243,6 +260,14 @@ public class VlcPlayerManager {
             int margin = dp(28);
             statusParams.setMargins(margin, margin, margin, margin);
             overlay.addView(statusOverlay, statusParams);
+            bufferOverlay = createBufferOverlay();
+            FrameLayout.LayoutParams bufferParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            );
+            bufferParams.setMargins(dp(24), 0, dp(24), dp(24));
+            overlay.addView(bufferOverlay, bufferParams);
             root.addView(overlay, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -261,7 +286,12 @@ public class VlcPlayerManager {
 
         try {
             mediaPlayer.attachViews(videoLayout, null, false, false);
-            startPlaybackAttempt(playbackGeneration);
+            if (networkAvailable) {
+                startPlaybackAttempt(playbackGeneration);
+            } else {
+                updateBufferOverlay();
+                scheduleNetworkLossTimeout(playbackGeneration);
+            }
         } catch (RuntimeException error) {
             stop(false);
             throw error;
@@ -307,9 +337,17 @@ public class VlcPlayerManager {
         }
     }
 
-    private void handlePlaybackEvent(int eventType, int voutCount, long playbackTimeMs) {
+    private void handlePlaybackEvent(
+        int eventType,
+        int voutCount,
+        long playbackTimeMs,
+        int bufferPercent
+    ) {
         if (overlay == null || activeSessionId == null) {
             return;
+        }
+        if (bufferPercent >= 0) {
+            networkBufferPercent = bufferPercent;
         }
         if (eventType == MediaPlayer.Event.Vout && voutCount > 0) {
             hasVideoOutput = true;
@@ -323,10 +361,19 @@ public class VlcPlayerManager {
                 lastPlaybackProgressAt = SystemClock.elapsedRealtime();
                 playbackAttempt = 0;
                 playbackFailureReported = false;
+                if (networkStallDetected && networkAvailable) {
+                    networkStallDetected = false;
+                    cancelNetworkLossTimeout();
+                }
             }
         } else if (eventType == MediaPlayer.Event.EncounteredError) {
-            retryOrReportPlaybackFailure(playbackGeneration);
+            if (hasVideoOutput) {
+                schedulePlaybackStallGrace(playbackGeneration);
+            } else {
+                retryOrReportPlaybackFailure(playbackGeneration);
+            }
         }
+        updateBufferOverlay();
     }
 
     private void retryOrReportPlaybackFailure(int generation) {
@@ -423,8 +470,8 @@ public class VlcPlayerManager {
                     lastPlaybackProgressAt = now;
                     playbackAttempt = 0;
                     playbackFailureReported = false;
-                } else if (now - lastPlaybackProgressAt >= 24000) {
-                    retryOrReportPlaybackFailure(generation);
+                } else if (now - lastPlaybackProgressAt >= 8000) {
+                    schedulePlaybackStallGrace(generation);
                 }
                 if (now - lastPlaybackProgressAt < 16000) {
                     playbackAttempt = 0;
@@ -453,6 +500,8 @@ public class VlcPlayerManager {
         }
         networkAvailable = available;
         if (!available) {
+            networkStallDetected = true;
+            updateBufferOverlay();
             cancelPlaybackWatchdog();
             cancelPlaybackHealthCheck();
             if (playbackRetryTask != null) {
@@ -460,8 +509,14 @@ public class VlcPlayerManager {
                 playbackRetryTask = null;
             }
             playbackRetryPending = false;
+            if (overlay != null && activeSessionId != null) {
+                scheduleNetworkLossTimeout(playbackGeneration);
+            }
             return;
         }
+        cancelNetworkLossTimeout();
+        networkStallDetected = false;
+        playbackFailureReported = false;
         if (overlay != null && activeSessionId != null) {
             playbackAttempt = 0;
             playbackFailureReported = false;
@@ -471,6 +526,43 @@ public class VlcPlayerManager {
                 restartPlaybackPipeline(playbackGeneration);
             };
             mainHandler.postDelayed(playbackRetryTask, 350);
+        }
+        updateBufferOverlay();
+    }
+
+    private void scheduleNetworkLossTimeout(int generation) {
+        cancelNetworkLossTimeout();
+        networkLossTimeout = () -> {
+            networkLossTimeout = null;
+            if (generation == playbackGeneration && overlay != null && !networkAvailable) {
+                showTransientMessage(
+                    "Coupure réseau depuis 30 secondes. Le lecteur reste en attente de reconnexion.",
+                    30000
+                );
+            }
+        };
+        mainHandler.postDelayed(networkLossTimeout, 30000);
+    }
+
+    private void schedulePlaybackStallGrace(int generation) {
+        if (generation != playbackGeneration || overlay == null || networkLossTimeout != null) {
+            return;
+        }
+        networkStallDetected = true;
+        updateBufferOverlay();
+        networkLossTimeout = () -> {
+            networkLossTimeout = null;
+            if (generation == playbackGeneration && overlay != null && networkStallDetected) {
+                reportPlaybackFailure();
+            }
+        };
+        mainHandler.postDelayed(networkLossTimeout, 30000);
+    }
+
+    private void cancelNetworkLossTimeout() {
+        if (networkLossTimeout != null) {
+            mainHandler.removeCallbacks(networkLossTimeout);
+            networkLossTimeout = null;
         }
     }
 
@@ -505,6 +597,7 @@ public class VlcPlayerManager {
     private void cancelPlaybackTasks() {
         cancelPlaybackWatchdog();
         cancelPlaybackHealthCheck();
+        cancelNetworkLossTimeout();
         if (playbackRetryTask != null) {
             mainHandler.removeCallbacks(playbackRetryTask);
             playbackRetryTask = null;
@@ -662,12 +755,12 @@ public class VlcPlayerManager {
     }
 
     public boolean handleBack() {
-        if (drawer != null) {
-            closeChannelDrawer();
-            return true;
-        }
         if (overlay != null) {
             stop();
+            return true;
+        }
+        if (drawer != null) {
+            closeChannelDrawer();
             return true;
         }
         return false;
@@ -758,6 +851,12 @@ public class VlcPlayerManager {
         activeHeaders.clear();
         videoLayout = null;
         statusOverlay = null;
+        bufferOverlay = null;
+        bufferStatusText = null;
+        networkBufferBar = null;
+        playbackReadyBar = null;
+        networkBufferPercent = 0;
+        hasVideoOutput = false;
         channelSelectionListener = null;
         playbackErrorListener = null;
         playbackStatus = "";
@@ -902,6 +1001,78 @@ public class VlcPlayerManager {
         channelAdapter = null;
         if (overlay != null) {
             overlay.requestFocus();
+        }
+    }
+
+    private LinearLayout createBufferOverlay() {
+        LinearLayout container = new LinearLayout(activity);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(14), dp(10), dp(14), dp(10));
+        container.setBackgroundColor(0xCC111111);
+        container.setVisibility(View.GONE);
+
+        bufferStatusText = new TextView(activity);
+        bufferStatusText.setTextColor(Color.WHITE);
+        bufferStatusText.setTextSize(12f);
+        container.addView(bufferStatusText, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        TextView networkLabel = new TextView(activity);
+        networkLabel.setText("Analyse / préchargement du flux");
+        networkLabel.setTextColor(0xFFE0E0E0);
+        networkLabel.setTextSize(10f);
+        container.addView(networkLabel);
+        networkBufferBar = createProgressBar();
+        container.addView(networkBufferBar, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(6)
+        ));
+
+        TextView playbackLabel = new TextView(activity);
+        playbackLabel.setText("Sortie vidéo");
+        playbackLabel.setTextColor(0xFFE0E0E0);
+        playbackLabel.setTextSize(10f);
+        playbackLabel.setPadding(0, dp(5), 0, 0);
+        container.addView(playbackLabel);
+        playbackReadyBar = createProgressBar();
+        container.addView(playbackReadyBar, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(6)
+        ));
+        return container;
+    }
+
+    private ProgressBar createProgressBar() {
+        ProgressBar progress = new ProgressBar(
+            activity,
+            null,
+            android.R.attr.progressBarStyleHorizontal
+        );
+        progress.setMax(100);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF49D17D));
+        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF44444A));
+        return progress;
+    }
+
+    private void updateBufferOverlay() {
+        if (bufferOverlay == null || networkBufferBar == null || playbackReadyBar == null) {
+            return;
+        }
+        networkBufferBar.setProgress(networkAvailable ? networkBufferPercent : 0);
+        playbackReadyBar.setProgress(hasVideoOutput ? 100 : 0);
+        if (!networkAvailable) {
+            bufferStatusText.setText("Réseau coupé — maintien du buffer pendant 30 secondes");
+            bufferOverlay.setVisibility(View.VISIBLE);
+        } else if (networkStallDetected) {
+            bufferStatusText.setText("Flux interrompu — attente de reprise pendant 30 secondes");
+            bufferOverlay.setVisibility(View.VISIBLE);
+        } else if (!hasVideoOutput || networkBufferPercent < 100) {
+            bufferStatusText.setText("Analyse du flux et préchargement…");
+            bufferOverlay.setVisibility(View.VISIBLE);
+        } else {
+            bufferOverlay.setVisibility(View.GONE);
         }
     }
 

@@ -9,6 +9,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.LruCache;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -125,12 +126,19 @@ public class VlcPlayerManager {
     private String numberBuffer = "";
     private int playbackGeneration;
     private int playbackAttempt;
+    private int playbackEventAttempt;
     private Runnable playbackWatchdog;
     private Runnable playbackRetryTask;
     private boolean playbackRetryPending;
     private boolean playbackFailureReported;
+    private boolean networkAvailable = true;
+    private boolean hasVideoOutput;
+    private long lastPlaybackTimeMs = -1;
+    private long lastPlaybackProgressAt;
+    private long nextRecoveryAttemptAt;
     private Runnable numberInputCommit;
     private Runnable overlayTimeout;
+    private Runnable playbackHealthCheck;
 
     public VlcPlayerManager(Context context) {
         activity = (Activity) context;
@@ -150,7 +158,8 @@ public class VlcPlayerManager {
             }
         }
         mediaPlayer = new MediaPlayer(libVLC);
-        setPlaybackEventListener(generation, playbackAttempt);
+        playbackEventAttempt++;
+        setPlaybackEventListener(generation, playbackEventAttempt);
     }
 
     private void setPlaybackEventListener(int generation, int attempt) {
@@ -158,11 +167,14 @@ public class VlcPlayerManager {
         eventPlayer.setEventListener(event -> {
             int eventType = event.type;
             int voutCount = eventType == MediaPlayer.Event.Vout ? event.getVoutCount() : 0;
+            long playbackTimeMs = eventType == MediaPlayer.Event.TimeChanged
+                ? event.getTimeChanged()
+                : -1;
             activity.runOnUiThread(() -> {
                 if (generation == playbackGeneration
-                    && attempt == playbackAttempt
+                    && attempt == playbackEventAttempt
                     && eventPlayer == mediaPlayer) {
-                    handlePlaybackEvent(eventType, voutCount);
+                    handlePlaybackEvent(eventType, voutCount, playbackTimeMs);
                 }
             });
         });
@@ -260,9 +272,16 @@ public class VlcPlayerManager {
         if (generation != playbackGeneration || mediaPlayer == null || activeUrl == null) {
             return;
         }
+        if (!networkAvailable) {
+            return;
+        }
         playbackRetryPending = false;
         playbackAttempt++;
-        setPlaybackEventListener(generation, playbackAttempt);
+        hasVideoOutput = false;
+        lastPlaybackTimeMs = -1;
+        lastPlaybackProgressAt = SystemClock.elapsedRealtime();
+        playbackEventAttempt++;
+        setPlaybackEventListener(generation, playbackEventAttempt);
         Media media = new Media(libVLC, Uri.parse(activeUrl));
         try {
             media.addOption(":http-reconnect");
@@ -281,18 +300,27 @@ public class VlcPlayerManager {
                 }
             };
             mainHandler.postDelayed(playbackWatchdog, 3000);
+            schedulePlaybackHealthCheck(generation);
         } finally {
             media.release();
         }
     }
 
-    private void handlePlaybackEvent(int eventType, int voutCount) {
+    private void handlePlaybackEvent(int eventType, int voutCount, long playbackTimeMs) {
         if (overlay == null || activeSessionId == null) {
             return;
         }
         if (eventType == MediaPlayer.Event.Vout && voutCount > 0) {
+            hasVideoOutput = true;
             cancelPlaybackWatchdog();
             playbackRetryPending = false;
+        } else if (eventType == MediaPlayer.Event.TimeChanged && playbackTimeMs >= 0) {
+            if (playbackTimeMs != lastPlaybackTimeMs) {
+                lastPlaybackTimeMs = playbackTimeMs;
+                lastPlaybackProgressAt = SystemClock.elapsedRealtime();
+                playbackAttempt = 0;
+                playbackFailureReported = false;
+            }
         } else if (eventType == MediaPlayer.Event.EncounteredError) {
             retryOrReportPlaybackFailure(playbackGeneration);
         }
@@ -300,7 +328,8 @@ public class VlcPlayerManager {
 
     private void retryOrReportPlaybackFailure(int generation) {
         cancelPlaybackWatchdog();
-        if (generation != playbackGeneration || overlay == null || activeSessionId == null) {
+        if (generation != playbackGeneration || overlay == null || activeSessionId == null
+            || !networkAvailable) {
             return;
         }
         if (playbackRetryPending) {
@@ -318,17 +347,104 @@ public class VlcPlayerManager {
                 playbackRetryPending = false;
                 return;
             }
-            try {
-                stopMediaPlayer();
-                mediaPlayer.detachViews();
-                mediaPlayer.attachViews(videoLayout, null, false, false);
-                startPlaybackAttempt(generation);
-            } catch (RuntimeException error) {
-                playbackRetryPending = false;
-                reportPlaybackFailure();
-            }
+            restartPlaybackPipeline(generation);
         };
         mainHandler.postDelayed(playbackRetryTask, delay);
+    }
+
+    private void restartPlaybackPipeline(int generation) {
+        if (generation != playbackGeneration || overlay == null || mediaPlayer == null
+            || videoLayout == null || !networkAvailable) {
+            playbackRetryPending = false;
+            return;
+        }
+        try {
+            stopMediaPlayer();
+            mediaPlayer.detachViews();
+            mediaPlayer.attachViews(videoLayout, null, false, false);
+            startPlaybackAttempt(generation);
+        } catch (RuntimeException error) {
+            playbackRetryPending = false;
+            reportPlaybackFailure();
+        }
+    }
+
+    private void schedulePlaybackHealthCheck(int generation) {
+        cancelPlaybackHealthCheck();
+        playbackHealthCheck = () -> {
+            playbackHealthCheck = null;
+            if (generation != playbackGeneration || overlay == null || activeSessionId == null
+                || !networkAvailable || mediaPlayer == null) {
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (playbackFailureReported) {
+                if (now >= nextRecoveryAttemptAt) {
+                    playbackAttempt = 0;
+                    playbackRetryPending = true;
+                    playbackRetryTask = () -> {
+                        playbackRetryTask = null;
+                        restartPlaybackPipeline(generation);
+                    };
+                    mainHandler.postDelayed(playbackRetryTask, 350);
+                    nextRecoveryAttemptAt = now + 30000;
+                }
+            } else if (hasVideoOutput) {
+                long currentTimeMs = mediaPlayer.getTime();
+                if (currentTimeMs >= 0 && currentTimeMs != lastPlaybackTimeMs) {
+                    lastPlaybackTimeMs = currentTimeMs;
+                    lastPlaybackProgressAt = now;
+                    playbackAttempt = 0;
+                    playbackFailureReported = false;
+                } else if (now - lastPlaybackProgressAt >= 24000) {
+                    retryOrReportPlaybackFailure(generation);
+                }
+                if (now - lastPlaybackProgressAt < 16000) {
+                    playbackAttempt = 0;
+                    playbackFailureReported = false;
+                }
+            } else if (!mediaPlayer.isPlaying()) {
+                retryOrReportPlaybackFailure(generation);
+            }
+            if (overlay != null && generation == playbackGeneration) {
+                schedulePlaybackHealthCheck(generation);
+            }
+        };
+        mainHandler.postDelayed(playbackHealthCheck, 8000);
+    }
+
+    private void cancelPlaybackHealthCheck() {
+        if (playbackHealthCheck != null) {
+            mainHandler.removeCallbacks(playbackHealthCheck);
+            playbackHealthCheck = null;
+        }
+    }
+
+    public void onNetworkAvailabilityChanged(boolean available) {
+        if (networkAvailable == available) {
+            return;
+        }
+        networkAvailable = available;
+        if (!available) {
+            cancelPlaybackWatchdog();
+            cancelPlaybackHealthCheck();
+            if (playbackRetryTask != null) {
+                mainHandler.removeCallbacks(playbackRetryTask);
+                playbackRetryTask = null;
+            }
+            playbackRetryPending = false;
+            return;
+        }
+        if (overlay != null && activeSessionId != null) {
+            playbackAttempt = 0;
+            playbackFailureReported = false;
+            playbackRetryPending = true;
+            playbackRetryTask = () -> {
+                playbackRetryTask = null;
+                restartPlaybackPipeline(playbackGeneration);
+            };
+            mainHandler.postDelayed(playbackRetryTask, 350);
+        }
     }
 
     private void reportPlaybackFailure() {
@@ -336,6 +452,7 @@ public class VlcPlayerManager {
             return;
         }
         playbackFailureReported = true;
+        nextRecoveryAttemptAt = SystemClock.elapsedRealtime() + 30000;
         playbackErrorListener.onPlaybackError(
             activeSessionId,
             "La lecture VLC n’a pas pu démarrer l’image vidéo. Vérifiez le flux et la session."
@@ -360,6 +477,7 @@ public class VlcPlayerManager {
 
     private void cancelPlaybackTasks() {
         cancelPlaybackWatchdog();
+        cancelPlaybackHealthCheck();
         if (playbackRetryTask != null) {
             mainHandler.removeCallbacks(playbackRetryTask);
             playbackRetryTask = null;

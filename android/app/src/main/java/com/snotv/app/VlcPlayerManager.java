@@ -16,6 +16,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -312,6 +313,8 @@ public class VlcPlayerManager {
         }
         if (eventType == MediaPlayer.Event.Vout && voutCount > 0) {
             hasVideoOutput = true;
+            playbackAttempt = 0;
+            playbackFailureReported = false;
             cancelPlaybackWatchdog();
             playbackRetryPending = false;
         } else if (eventType == MediaPlayer.Event.TimeChanged && playbackTimeMs >= 0) {
@@ -361,12 +364,36 @@ public class VlcPlayerManager {
         try {
             stopMediaPlayer();
             mediaPlayer.detachViews();
+            createMediaPlayer(generation);
             mediaPlayer.attachViews(videoLayout, null, false, false);
             startPlaybackAttempt(generation);
         } catch (RuntimeException error) {
             playbackRetryPending = false;
             reportPlaybackFailure();
         }
+    }
+
+    public boolean boostPlayback() {
+        if (overlay == null || activeUrl == null) {
+            return false;
+        }
+        if (!networkAvailable) {
+            showTransientMessage("Réseau indisponible : reconnexion en attente.", 3000);
+            return false;
+        }
+        playbackGeneration++;
+        cancelPlaybackTasks();
+        playbackAttempt = 0;
+        playbackFailureReported = false;
+        playbackRetryPending = true;
+        int generation = playbackGeneration;
+        playbackRetryTask = () -> {
+            playbackRetryTask = null;
+            restartPlaybackPipeline(generation);
+        };
+        mainHandler.postDelayed(playbackRetryTask, 150);
+        showTransientMessage("Nettoyage du lecteur et relance du flux…", 2500);
+        return true;
     }
 
     private void schedulePlaybackHealthCheck(int generation) {
@@ -586,7 +613,7 @@ public class VlcPlayerManager {
                 showTransientMessage("Numéro de chaîne invalide", 3000);
             }
         };
-        mainHandler.postDelayed(numberInputCommit, 1400);
+        mainHandler.postDelayed(numberInputCommit, 700);
     }
 
     private void showPlaybackStatus() {
@@ -791,6 +818,15 @@ public class VlcPlayerManager {
             ViewGroup.LayoutParams.MATCH_PARENT,
             0,
             1f
+        ));
+
+        Button boostButton = new Button(activity);
+        boostButton.setText("Optimiser le lecteur");
+        boostButton.setFocusable(true);
+        boostButton.setOnClickListener(view -> boostPlayback());
+        content.addView(boostButton, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
         TextView hint = new TextView(activity);

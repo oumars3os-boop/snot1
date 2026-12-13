@@ -124,4 +124,15 @@ public class VlcPlayerPlugin extends Plugin {
             call.resolve();
         });
     }
+
+    @PluginMethod
+    public void boostPlayback(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (((MainActivity) getActivity()).boostVlcPlayback()) {
+                call.resolve();
+            } else {
+                call.reject("Le lecteur n'est pas actif ou le réseau est indisponible.");
+            }
+        });
+    }
 }

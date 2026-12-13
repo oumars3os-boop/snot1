@@ -17,6 +17,9 @@ import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
@@ -26,8 +29,6 @@ public class MainActivity extends BridgeActivity {
 
     private static final String TAG = "SnotMainActivity";
     private static final int REQUEST_HOME_ROLE = 401;
-    private static final String PREFS_NAME = "launcher_setup";
-    private static final String PREF_HOME_PROMPTED = "home_prompted";
     private VlcPlayerManager vlcPlayerManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean backPressInProgress;
@@ -40,8 +41,10 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(VlcPlayerPlugin.class);
         registerPlugin(AdminProgramsPlugin.class);
+        registerPlugin(AuthSessionBridgePlugin.class);
         super.onCreate(savedInstanceState);
 
+        configureWebViewForSession();
         vlcPlayerManager = new VlcPlayerManager(this);
         connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
         updateNetworkAvailability(isNetworkAvailable());
@@ -147,6 +150,24 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    public boolean boostVlcPlayback() {
+        return vlcPlayerManager != null && vlcPlayerManager.boostPlayback();
+    }
+
+    private void configureWebViewForSession() {
+        if (getBridge() == null || getBridge().getWebView() == null) {
+            return;
+        }
+        WebView webView = getBridge().getWebView();
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        cookies.flush();
+    }
+
     public void closeVlc(String sessionId) {
         if (vlcPlayerManager != null) {
             if (sessionId == null) {
@@ -224,8 +245,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void requestHomeRoleIfNeeded() {
-        if (kioskConfigured || getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            .getBoolean(PREF_HOME_PROMPTED, false)) {
+        if (kioskConfigured) {
             return;
         }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -233,9 +253,6 @@ public class MainActivity extends BridgeActivity {
             if (roleManager != null && roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
                 return;
             }
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-                .putBoolean(PREF_HOME_PROMPTED, true)
-                .apply();
             if (roleManager == null || !roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
                 openHomeSettings();
                 return;
@@ -251,9 +268,6 @@ public class MainActivity extends BridgeActivity {
             }
             return;
         }
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-            .putBoolean(PREF_HOME_PROMPTED, true)
-            .apply();
         openHomeSettings();
     }
 

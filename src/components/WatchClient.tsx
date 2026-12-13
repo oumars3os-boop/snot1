@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import VideoPlayer from "./VideoPlayer";
 import type { ChannelLite } from "@/lib/catalog";
@@ -11,10 +11,10 @@ import { VlcPlayer } from "@/lib/vlcNative";
 import { Capacitor } from "@capacitor/core";
 
 export default function WatchClient({
-  url, title, kind, ext, prevId, nextId, backHref, isClient, subscriptionExpiresAt,
+  url, title, kind, ext, prevId, nextId, backHref, isClient, subscriptionExpiresAt, channelCacheScope,
 }: {
   url: string; title: string; kind: string; ext?: string; prevId: string | null; nextId: string | null; backHref: string;
-  isClient: boolean; subscriptionExpiresAt: string | null;
+  isClient: boolean; subscriptionExpiresAt: string | null; channelCacheScope: string;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -23,14 +23,23 @@ export default function WatchClient({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [numBuffer, setNumBuffer] = useState("");
   const [osdMsg, setOsdMsg] = useState<string | null>(null);
+  const [channelsLoading, setChannelsLoading] = useState(true);
+  const [channelsError, setChannelsError] = useState<string | null>(null);
+  const [playerRestartToken, setPlayerRestartToken] = useState(0);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const osdTimerRef = useRef<NodeJS.Timeout | null>(null);
   const selectedChannelButtonRef = useRef<HTMLButtonElement | null>(null);
   const nativeTicketRefreshAttempted = useRef(false);
+  const numBufferRef = useRef("");
+  const channelsRequestRef = useRef<AbortController | null>(null);
+  const channelCacheKey = `snot_channels_v1:${channelCacheScope}`;
+  const favoritesCacheKey = `snot_favorites_v1:${channelCacheScope}`;
 
   const go = (id: string | null) => {
     if (!id) return;
+    numBufferRef.current = "";
+    setNumBuffer("");
     setShowOverlay(false);
     router.push(`/watch/${encodeURIComponent(id)}`);
   };
@@ -66,20 +75,128 @@ export default function WatchClient({
     go(delta < 0 ? prevId : nextId);
   }
 
-  // Charger la liste des favoris pour le zapping D-Pad
-  useEffect(() => {
-    Promise.all([fetch("/api/channels?page=1&limit=20000"), fetch("/api/client/favorites")])
-      .then(async ([channelsRes, favoritesRes]) => {
-        const [data, favorites] = await Promise.all([channelsRes.json(), favoritesRes.json()]);
-        if (data.channels && data.channels.length > 0) {
-          const favIds: string[] = Array.isArray(favorites.ids) ? favorites.ids : [];
-          localStorage.setItem("snot_favs", JSON.stringify(favIds));
-          const favChannels = data.channels.filter((c: ChannelLite) => favIds.includes(c.id));
-          setChannels(favorites.isCustomized && favChannels.length > 0 ? favChannels : data.channels);
+  const loadChannels = useCallback(async () => {
+    channelsRequestRef.current?.abort();
+    const controller = new AbortController();
+    channelsRequestRef.current = controller;
+    let timedOut = false;
+    let timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 12000);
+    setChannelsLoading(true);
+    setChannelsError(null);
+
+    let cachedChannels: ChannelLite[] = [];
+    try {
+      const cached = JSON.parse(localStorage.getItem(channelCacheKey) ?? "null");
+      if (Array.isArray(cached)) {
+        cachedChannels = cached.filter((item): item is ChannelLite =>
+          item && typeof item.id === "string" && typeof item.name === "string"
+        );
+        if (cachedChannels.length) setChannels(cachedChannels);
+      }
+    } catch (cause) {
+      console.warn("Le cache local des chaînes est illisible.", cause);
+    }
+
+    try {
+      const response = await fetch("/api/channels?page=1&limit=20000", {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`Chargement des chaînes impossible (HTTP ${response.status}).`);
+      const data: unknown = await response.json();
+      const fetchedChannels = data && typeof data === "object" && "channels" in data
+        && Array.isArray(data.channels)
+        ? (data.channels as ChannelLite[]).filter((item) =>
+          item && typeof item.id === "string" && typeof item.name === "string"
+        )
+        : null;
+      if (!fetchedChannels) throw new Error("Le serveur a renvoyé une liste de chaînes invalide.");
+
+      setChannels(fetchedChannels);
+      setChannelsLoading(false);
+      try {
+        localStorage.setItem(channelCacheKey, JSON.stringify(fetchedChannels));
+      } catch (cause) {
+        console.warn("Impossible de sauvegarder le cache local des chaînes.", cause);
+      }
+      clearTimeout(timeout);
+      timeout = setTimeout(() => controller.abort(), 8000);
+
+      if (isClient) {
+        try {
+          const favoritesResponse = await fetch("/api/client/favorites", {
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!favoritesResponse.ok) throw new Error(`Favoris indisponibles (HTTP ${favoritesResponse.status}).`);
+          const favorites: unknown = await favoritesResponse.json();
+          if (!favorites || typeof favorites !== "object" || !("ids" in favorites)
+            || !Array.isArray(favorites.ids)) {
+            throw new Error("Réponse des favoris invalide.");
+          }
+          const favoriteIds = (favorites.ids as unknown[]).filter((id): id is string => typeof id === "string");
+          try {
+            localStorage.setItem(favoritesCacheKey, JSON.stringify({
+              ids: favoriteIds,
+              customized: favorites && "isCustomized" in favorites && favorites.isCustomized === true,
+            }));
+          } catch (cause) {
+            console.warn("Impossible de sauvegarder les favoris localement.", cause);
+          }
+          const customized = "isCustomized" in favorites && favorites.isCustomized === true;
+          setChannels(customized
+            ? fetchedChannels.filter((channel) => favoriteIds.includes(channel.id))
+            : fetchedChannels);
+        } catch (cause) {
+          if (!controller.signal.aborted) {
+            console.warn("Impossible de charger les favoris; les chaînes disponibles sont conservées.", cause);
+            try {
+              const cachedFavorites = JSON.parse(localStorage.getItem(favoritesCacheKey) ?? "null");
+              if (cachedFavorites && Array.isArray(cachedFavorites.ids) && cachedFavorites.customized === true) {
+                const favoriteIds = cachedFavorites.ids.filter((id: unknown): id is string => typeof id === "string");
+                setChannels(fetchedChannels.filter((channel) => favoriteIds.includes(channel.id)));
+              }
+            } catch (cacheError) {
+              console.warn("Le cache local des favoris est illisible.", cacheError);
+            }
+          }
         }
-      })
-      .catch(() => {});
-  }, []);
+      }
+    } catch (cause) {
+      if (channelsRequestRef.current !== controller) return;
+      if (controller.signal.aborted) {
+        setChannelsError(timedOut
+          ? "Le chargement des chaînes a dépassé 12 secondes. Vérifiez la connexion puis réessayez."
+          : "Le chargement des chaînes a été interrompu. Relancez la recherche.");
+      } else {
+        console.error("Échec du chargement des chaînes.", cause);
+        setChannelsError(cause instanceof Error ? cause.message : "Impossible de charger les chaînes.");
+      }
+      if (cachedChannels.length) {
+        setChannels(cachedChannels);
+        setChannelsError("Serveur indisponible : affichage de la dernière liste enregistrée.");
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (channelsRequestRef.current === controller) {
+        channelsRequestRef.current = null;
+        setChannelsLoading(false);
+      }
+    }
+  }, [channelCacheKey, favoritesCacheKey, isClient]);
+
+  useEffect(() => {
+    void loadChannels();
+    return () => {
+      channelsRequestRef.current?.abort();
+      channelsRequestRef.current = null;
+    };
+  }, [loadChannels]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
@@ -106,7 +223,12 @@ export default function WatchClient({
     if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
     if (!channels.length) return;
     void VlcPlayer.setChannels({
-      channels: JSON.stringify(channels.map(({ id, name, group }) => ({ id, name, group }))),
+      channels: JSON.stringify(channels.map(({ id, name, logo, group }) => ({
+        id,
+        name,
+        logo: logo ? new URL(imgSrc(logo) ?? logo, window.location.origin).toString() : undefined,
+        group,
+      }))),
     }).catch((cause: unknown) => {
       console.error("Impossible de transmettre les chaînes au lecteur Android.", cause);
     });
@@ -118,6 +240,18 @@ export default function WatchClient({
       console.error("Impossible de synchroniser la chaîne active avec Android.", cause);
     });
   }, [currentId]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
+    const status = isClient
+      ? subscriptionExpiresAt
+        ? `Abonnement jusqu'au ${new Date(subscriptionExpiresAt).toLocaleDateString("fr-FR")}`
+        : "Abonnement actif"
+      : `Lecture : ${title}`;
+    void VlcPlayer.setPlaybackStatus({ status }).catch((cause: unknown) => {
+      console.error("Impossible de transmettre le statut de lecture à Android.", cause);
+    });
+  }, [isClient, subscriptionExpiresAt, title]);
 
   useEffect(() => {
     nativeTicketRefreshAttempted.current = false;
@@ -161,12 +295,21 @@ export default function WatchClient({
   async function commitNumericInput(digits: string) {
     const num = Number(digits);
     if (!Number.isFinite(num) || num < 1) {
+      numBufferRef.current = "";
       setNumBuffer("");
+      return;
+    }
+    const visibleChannel = channels[num - 1];
+    if (visibleChannel) {
+      showOsd(`📺 Chaîne #${num} : ${visibleChannel.name}`, 1200);
+      numBufferRef.current = "";
+      setNumBuffer("");
+      go(visibleChannel.id);
       return;
     }
     showOsd(`⏳ Recherche chaîne #${num}...`, 2500);
     try {
-      const res = await fetch(`/api/channels/jump?num=${num}`);
+      const res = await fetch(`/api/channels/jump?num=${num}`, { credentials: "same-origin", cache: "no-store" });
       const data = await res.json();
       if (res.ok && data.id) {
         showOsd(`📺 Chaîne #${num} : ${data.name}`, 2500);
@@ -177,6 +320,7 @@ export default function WatchClient({
     } catch {
       showOsd("⚠️ Erreur de liaison réseau", 2500);
     }
+    numBufferRef.current = "";
     setNumBuffer("");
   }
 
@@ -186,17 +330,14 @@ export default function WatchClient({
 
       if (action.startsWith("NUM_")) {
         const digit = action.replace("NUM_", "");
-        setNumBuffer((prev) => {
-          const next = prev + digit;
-          if (/^[0-9]+$/.test(next)) {
-            setOsdMsg(`📺 Saisie chaîne : #${next}`);
-            if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
-            osdTimerRef.current = setTimeout(() => setOsdMsg(null), 1800);
-            if (timerRef.current) clearTimeout(timerRef.current);
-            timerRef.current = setTimeout(() => commitNumericInput(next), 1800);
-          }
-          return next;
-        });
+        const next = `${numBufferRef.current}${digit}`.slice(0, 6);
+        numBufferRef.current = next;
+        setNumBuffer(next);
+        setOsdMsg(`📺 Saisie chaîne : #${next}`);
+        if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+        osdTimerRef.current = setTimeout(() => setOsdMsg(null), 1800);
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => void commitNumericInput(next), 700);
         return;
       }
 
@@ -238,7 +379,14 @@ export default function WatchClient({
       }
 
       if (action === "INFO") {
-        showOsd(`📺 ${title}`, 4000);
+        showOsd(
+          isClient
+            ? subscriptionExpiresAt
+              ? `Abonnement jusqu'au ${new Date(subscriptionExpiresAt).toLocaleDateString("fr-FR")}`
+              : "Abonnement actif"
+            : `📺 ${title}`,
+          30000,
+        );
         return;
       }
     }
@@ -249,7 +397,10 @@ export default function WatchClient({
       if (timerRef.current) clearTimeout(timerRef.current);
       if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
     };
-  }, [channels, showOverlay, selectedIndex, currentIndex, prevId, nextId, backHref, router]);
+  }, [
+    channels, showOverlay, selectedIndex, currentIndex, prevId, nextId, backHref, router,
+    isClient, subscriptionExpiresAt, title,
+  ]);
 
   function handleBack() {
     try {
@@ -294,18 +445,11 @@ export default function WatchClient({
           url={url}
           hls={kind === "live"}
           ext={ext}
+          restartToken={playerRestartToken}
           onNativePlaybackError={handleNativePlaybackError}
           onNativePlaybackClosed={handleNativePlaybackClosed}
         />
       </div>
-
-      {isClient && (
-        <div className="absolute right-4 top-4 z-40 rounded-xl border border-emerald-400/40 bg-black/70 px-3 py-2 text-xs font-semibold text-emerald-100 backdrop-blur">
-          {subscriptionExpiresAt
-            ? `Abonnement jusqu'au ${new Date(subscriptionExpiresAt).toLocaleDateString("fr-FR")}`
-            : "Abonnement actif"}
-        </div>
-      )}
 
       {/* Message OSD Numérique (Saisie zapping) */}
       {osdMsg && (
@@ -327,7 +471,18 @@ export default function WatchClient({
 
           <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-3">
             {channels.length === 0 ? (
-              <p className="p-4 text-center text-zinc-400">Chargement des chaînes…</p>
+              <div className="flex flex-col items-center gap-3 p-5 text-center text-zinc-300">
+                <p>{channelsLoading ? "Chargement des chaînes…" : channelsError ?? "Aucune chaîne disponible."}</p>
+                {!channelsLoading && (
+                  <button
+                    type="button"
+                    onClick={() => void loadChannels()}
+                    className="rounded-lg border border-brand-300/50 bg-brand-600 px-4 py-2 font-semibold text-white focus:outline-none focus:ring-4 focus:ring-brand-300"
+                  >
+                    Réessayer le chargement
+                  </button>
+                )}
+              </div>
             ) : (
               visibleChannels.map((c, offset) => {
                 const idx = visibleStart + offset;
@@ -366,6 +521,37 @@ export default function WatchClient({
               {channels[selectedIndex] ? `${selectedIndex + 1} / ${channels.length} · ${channels[selectedIndex].name}` : "Aucune chaîne"}
             </p>
             <button onClick={() => setShowOverlay(false)} className="shrink-0 rounded-lg border border-white/20 px-3 py-2 text-zinc-100 hover:bg-white/10">Retour</button>
+          </div>
+          {channelsError && (
+            <p role="status" className="pt-2 text-xs text-amber-200">{channelsError}</p>
+          )}
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={() => void loadChannels()}
+              disabled={channelsLoading}
+              className="flex-1 rounded-lg border border-white/20 px-3 py-2 text-sm text-white disabled:opacity-50 focus:outline-none focus:ring-4 focus:ring-brand-300"
+            >
+              {channelsLoading ? "Chargement…" : "Actualiser"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
+                  void VlcPlayer.boostPlayback().catch((cause: unknown) => {
+                    console.error("Impossible de relancer le pipeline vidéo natif.", cause);
+                    showOsd("Optimisation du lecteur impossible.", 3000);
+                  });
+                  showOsd("Optimisation du flux en cours…", 2500);
+                } else {
+                  setPlayerRestartToken((token) => token + 1);
+                  showOsd("Nettoyage du buffer et relance du flux…", 2500);
+                }
+              }}
+              className="flex-1 rounded-lg bg-brand-600 px-3 py-2 text-sm font-bold text-white focus:outline-none focus:ring-4 focus:ring-brand-300"
+            >
+              Optimiser le lecteur
+            </button>
           </div>
         </aside>
       )}

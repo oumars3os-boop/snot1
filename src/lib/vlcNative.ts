@@ -3,6 +3,7 @@ import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 interface NativeChannel {
   id: string;
   name: string;
+  logo?: string;
   group?: string;
 }
 
@@ -18,6 +19,8 @@ interface VlcPlayerPlugin {
   stop(options: { sessionId: string }): Promise<void>;
   setChannels(options: { channels: string }): Promise<void>;
   setCurrentChannel(options: { channelId: string }): Promise<void>;
+  setPlaybackStatus(options: { status: string }): Promise<void>;
+  boostPlayback(): Promise<void>;
   addListener(eventName: "closed", listener: () => void): Promise<PluginListenerHandle>;
   addListener(
     eventName: "playbackError",

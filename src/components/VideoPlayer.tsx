@@ -11,6 +11,7 @@ export default function VideoPlayer({
   compact = false,
   nativePlayback = true,
   nativeHeaders,
+  restartToken = 0,
   onNativePlaybackError,
   onNativePlaybackClosed,
 }: {
@@ -22,6 +23,7 @@ export default function VideoPlayer({
   compact?: boolean;
   nativePlayback?: boolean;
   nativeHeaders?: NativePlaybackHeaders;
+  restartToken?: number;
   onNativePlaybackError?: () => void;
   onNativePlaybackClosed?: () => void;
 }) {
@@ -321,7 +323,7 @@ export default function VideoPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [url, isHls, muted, nativePlayback, nativeFailedUrl, nativeHeaders, ext]);
+  }, [url, isHls, muted, nativePlayback, nativeFailedUrl, nativeHeaders, ext, restartToken]);
 
   return (
     <div className={`relative h-full w-full ${compact ? "bg-transparent" : "bg-black"} flex items-center justify-center overflow-hidden select-none`}>

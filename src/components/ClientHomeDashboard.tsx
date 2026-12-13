@@ -3,11 +3,14 @@
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Capacitor } from "@capacitor/core";
+import { SystemYouTube } from "@/lib/systemYouTube";
 
 export default function ClientHomeDashboard() {
   const router = useRouter();
   const [macAddr, setMacAddr] = useState("01:47:00:24:00:20");
   const [countdown, setCountdown] = useState<number | null>(3);
+  const [youtubeMessage, setYoutubeMessage] = useState<string | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
@@ -60,15 +63,15 @@ export default function ClientHomeDashboard() {
 
   function launchYouTube() {
     cancelTimer();
-    try {
-      window.location.href = "intent://#Intent;package=com.google.android.youtube;end";
-    } catch {
-      try {
-        window.open("vnd.youtube://", "_blank");
-      } catch {
-        window.open("https://www.youtube.com", "_blank");
-      }
+    setYoutubeMessage(null);
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") {
+      setYoutubeMessage("YouTube est disponible uniquement depuis l’application SNOT installée sur la TV.");
+      return;
     }
+    void SystemYouTube.launch().catch((cause: unknown) => {
+      console.error("Impossible de lancer l’application YouTube installée.", cause);
+      setYoutubeMessage("L’application YouTube n’est pas installée sur cet appareil.");
+    });
   }
 
   return (
@@ -186,7 +189,7 @@ export default function ClientHomeDashboard() {
             </div>
           </div>
           <p className="text-xs sm:text-sm text-red-100 font-medium pt-4">
-            Lancer l'application YouTube de la TV
+            {youtubeMessage ?? "Lancer l'application YouTube installée sur la TV"}
           </p>
         </button>
       </div>

@@ -3,10 +3,10 @@
   "appName": "SNOTV",
   "webDir": "www",
   "server": {
-    "url": "https://snot1-ucst.onrender.com",
+    "url": "https://snot1-production.up.railway.app",
     "cleartext": false,
     "allowNavigation": [
-      "snot1-ucst.onrender.com"
+      "snot1-production.up.railway.app"
     ]
   },
   "android": {

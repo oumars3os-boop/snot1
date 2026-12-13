@@ -1,17 +1,22 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 
 export default function SessionChecker() {
   const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
+    if (pathname === "/login" || pathname === "/register") return;
     const interval = setInterval(async () => {
       try {
-        const res = await fetch("/api/session/check", { credentials: "same-origin" });
+        const res = await fetch("/api/session/check", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
         if (res.status === 401) {
-          router.push("/login?reason=another_device");
+          router.replace("/login?reason=another_device");
           router.refresh();
         }
       } catch {
@@ -20,7 +25,7 @@ export default function SessionChecker() {
     }, 20000); // Toutes les 20 secondes
 
     return () => clearInterval(interval);
-  }, [router]);
+  }, [pathname, router]);
 
   return null;
 }

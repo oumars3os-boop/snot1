@@ -1,6 +1,8 @@
 "use client";
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { Capacitor } from "@capacitor/core";
+import { AuthSessionBridge } from "@/lib/authSessionBridge";
 
 type Audience = "admin" | "client" | "any";
 
@@ -16,10 +18,11 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
 
-    const payload: any = { phone, password };
+    const payload: { phone: string; password: string; devSecret?: string } = { phone, password };
     if (mode === "register" && useDevMode) {
       payload.devSecret = devSecret;
     }
@@ -30,7 +33,8 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-        credentials: "same-origin",
+        credentials: "include",
+        cache: "no-store",
       });
     } catch {
       setBusy(false);
@@ -38,8 +42,36 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
       return;
     }
     const data = await res.json().catch(() => ({}));
-    setBusy(false);
-    if (!res.ok) { setError(data.error ?? `Erreur serveur (${res.status})`); return; }
+    if (!res.ok) {
+      setBusy(false);
+      setError(data.error ?? `Erreur serveur (${res.status})`);
+      return;
+    }
+
+    try {
+      if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
+        const nativeCookie = await AuthSessionBridge.flushAndVerifySessionCookie();
+        if (!nativeCookie.sessionCookiePresent) {
+          setBusy(false);
+          setError("Le serveur a accepté la connexion, mais Android n’a pas conservé le cookie de session. Vérifiez la date/heure de la box et réessayez.");
+          return;
+        }
+      }
+      const sessionResponse = await fetch("/api/auth/me", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      const session = await sessionResponse.json().catch(() => ({}));
+      if (!sessionResponse.ok || !session.user) {
+        setBusy(false);
+        setError("Connexion acceptée, mais la session n’a pas été conservée par l’appareil. Vérifiez les cookies puis réessayez.");
+        return;
+      }
+    } catch {
+      setBusy(false);
+      setError("La session a été créée mais ne peut pas être vérifiée. Vérifiez la connexion puis réessayez.");
+      return;
+    }
 
     const next = search.get("next");
     const target = next && next.startsWith("/") && !next.startsWith("//")
@@ -47,8 +79,7 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
       : data.role === "admin"
       ? "/playlists"
       : "/";
-    router.push(target);
-    router.refresh();
+    router.replace(target);
   }
 
   return (
@@ -77,15 +108,17 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
           {mode === "login" ? "Adresse MAC (ou téléphone) et mot de passe." : "Créez un compte administrateur (premier compte ou option développeur)."}
         </p>
         {notice && <p className="mb-4 rounded-lg border border-red-900/60 bg-red-950/30 p-3 text-xs text-red-300">{notice}</p>}
-        <form onSubmit={submit} className="space-y-3">
+        <form onSubmit={submit} className="space-y-3" autoComplete="on">
           <input
             value={phone} onChange={(e) => setPhone(e.target.value)}
             placeholder="00:1A:79:XX:XX:XX ou Téléphone" autoComplete="username"
+            name="username" required
             className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-brand-500"
           />
           <input
             type="password" value={password} onChange={(e) => setPassword(e.target.value)}
             placeholder="Mot de passe (6 min)" autoComplete={mode === "login" ? "current-password" : "new-password"}
+            name="password" required
             className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-brand-500"
           />
 
@@ -114,6 +147,7 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
 
           {error && <p className="text-sm text-red-400">{error}</p>}
           <button
+            type="submit"
             disabled={busy}
             className="w-full rounded-lg bg-brand-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50"
           >

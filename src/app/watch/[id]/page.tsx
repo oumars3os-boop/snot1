@@ -33,6 +33,7 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
           ext={resolved.ext}
           isClient={user.role === "client"}
           subscriptionExpiresAt={user.role === "client" ? user.expiresAt : null}
+          channelCacheScope={`${user.role}:${user.id}`}
           prevId={resolved.prevId ?? null}
           nextId={resolved.nextId ?? null}
           backHref={resolved.backHref}

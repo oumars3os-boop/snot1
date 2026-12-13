@@ -115,4 +115,13 @@ public class VlcPlayerPlugin extends Plugin {
             call.resolve();
         });
     }
+
+    @PluginMethod
+    public void setPlaybackStatus(PluginCall call) {
+        String status = call.getString("status", "");
+        getActivity().runOnUiThread(() -> {
+            ((MainActivity) getActivity()).updateVlcPlaybackStatus(status);
+            call.resolve();
+        });
+    }
 }

@@ -40,7 +40,7 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
         if (vlcPlayerManager != null && vlcPlayerManager.isShowing()) {
-            if (vlcPlayerManager.handleDpadKey(event.getKeyCode(), event.getAction())) {
+            if (vlcPlayerManager.handleDpadKey(event)) {
                 return true;
             }
         }
@@ -111,6 +111,12 @@ public class MainActivity extends BridgeActivity {
     public void updateVlcCurrentChannel(String currentChannelId) {
         if (vlcPlayerManager != null) {
             vlcPlayerManager.setCurrentChannel(currentChannelId);
+        }
+    }
+
+    public void updateVlcPlaybackStatus(String status) {
+        if (vlcPlayerManager != null) {
+            vlcPlayerManager.setPlaybackStatus(status);
         }
     }
 

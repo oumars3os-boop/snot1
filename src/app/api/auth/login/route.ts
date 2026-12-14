@@ -6,13 +6,14 @@ import { normalizePhone } from "@/lib/phone";
 import { parseDevice } from "@/lib/device";
 import { getHostMode, readHostEnv, roleAllowedOnHost } from "@/lib/hosts";
 import { COOKIE_NAME } from "@/lib/constants";
+import { redirectRelative } from "@/lib/redirect-relative";
 import { createHash } from "crypto";
 
 export async function POST(req: NextRequest) {
   const isFormSubmission = req.headers.get("content-type")?.split(";")[0].trim() === "application/x-www-form-urlencoded";
   const fail = (error: string, status: number, reason = "invalid_credentials") =>
     isFormSubmission
-      ? NextResponse.redirect(new URL(`/login?reason=${reason}`, req.url), 303)
+      ? redirectRelative(`/login?reason=${reason}`)
       : NextResponse.json({ error }, { status });
 
   try {
@@ -63,7 +64,7 @@ export async function POST(req: NextRequest) {
 
     if (isFormSubmission) {
       const target = user.role === "admin" ? "/playlists" : "/live";
-      const response = NextResponse.redirect(new URL(target, req.url), 303);
+      const response = redirectRelative(target);
       response.cookies.set(COOKIE_NAME, sessionToken, sessionCookieOptions(isHttps(req)));
       return response;
     }
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, role: user.role, token: rawToken });
   } catch (e: any) {
     console.error("login:", e);
-    if (isFormSubmission) return NextResponse.redirect(new URL("/login?reason=server_error", req.url), 303);
+    if (isFormSubmission) return redirectRelative("/login?reason=server_error");
     return NextResponse.json({ error: e.message ?? "Erreur de connexion" }, { status: 500 });
   }
 }

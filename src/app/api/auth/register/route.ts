@@ -6,13 +6,14 @@ import { normalizePhone, isValidPhone } from "@/lib/phone";
 import { parseDevice } from "@/lib/device";
 import { getHostMode, readHostEnv } from "@/lib/hosts";
 import { COOKIE_NAME } from "@/lib/constants";
+import { redirectRelative } from "@/lib/redirect-relative";
 
 // Création de compte admin : premier compte (bootstrap), admin connecté, ou via Clé Secrète Développeur (DEV_SECRET / AUTH_SECRET).
 export async function POST(req: NextRequest) {
   const isFormSubmission = req.headers.get("content-type")?.split(";")[0].trim() === "application/x-www-form-urlencoded";
   const fail = (error: string, status: number, reason: string) =>
     isFormSubmission
-      ? NextResponse.redirect(new URL(`/login?reason=${reason}`, req.url), 303)
+      ? redirectRelative(`/login?reason=${reason}`)
       : NextResponse.json({ error }, { status });
 
   try {
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
     const jti = await openSession(user.id, parseDevice(req.headers.get("user-agent")), req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? null);
     const token = await signSessionToken(user, jti);
     if (isFormSubmission) {
-      const response = NextResponse.redirect(new URL("/playlists", req.url), 303);
+      const response = redirectRelative("/playlists");
       response.cookies.set(COOKIE_NAME, token, sessionCookieOptions(isHttps(req)));
       return response;
     }
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, role: "admin" });
   } catch (e: any) {
     console.error("register:", e);
-    if (isFormSubmission) return NextResponse.redirect(new URL("/login?reason=server_error", req.url), 303);
+    if (isFormSubmission) return redirectRelative("/login?reason=server_error");
     return NextResponse.json({ error: e.message ?? "Erreur" }, { status: 500 });
   }
 }

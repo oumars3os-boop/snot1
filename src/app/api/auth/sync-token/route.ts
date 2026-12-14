@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { q, ensureDb } from "@/lib/db";
+import { q, ensureDb, createSession } from "@/lib/db";
 import { signSessionToken, setSessionCookie, isHttps } from "@/lib/auth";
 import { createHash } from "crypto";
 
@@ -27,7 +27,16 @@ export async function POST(req: NextRequest) {
     }
 
     const row = rows[0];
+    // Le cookie JWT ne suffit pas : getCurrentUser vérifie aussi que son JTI
+    // existe dans `sessions` et qu'il n'a pas été révoqué.
+    if (row.role === "client" && row.expires_at) {
+      const expiry = new Date(String(row.expires_at)).getTime();
+      if (!Number.isFinite(expiry) || expiry <= Date.now()) {
+        return NextResponse.json({ error: "Abonnement expiré." }, { status: 403 });
+      }
+    }
     const jti = `native_${crypto.randomUUID()}`;
+    await createSession(jti, Number(row.user_id), "Application Android (session restaurée)", null);
     const jwtToken = await signSessionToken({ id: Number(row.user_id), role: row.role }, jti);
     await setSessionCookie(jwtToken, isHttps(req));
 

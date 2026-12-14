@@ -22,8 +22,22 @@ export default function RealtimeSubscriber() {
             window.dispatchEvent(new CustomEvent("snot_channels_updated"));
             router.refresh();
           } else if (payload.type === "session_revoked") {
-            router.push("/login?reason=another_device");
-            router.refresh();
+            // Un événement de révocation peut arriver juste après une reconnexion
+            // sur le même navigateur. Ne rediriger que si le cookie courant est
+            // réellement devenu invalide côté serveur.
+            void fetch("/api/session/check", {
+              credentials: "same-origin",
+              cache: "no-store",
+            })
+              .then((res) => {
+                if (res.status === 401) {
+                  router.replace("/login?reason=another_device");
+                  router.refresh();
+                }
+              })
+              .catch(() => {
+                // Une panne réseau temporaire ne doit pas déconnecter l'utilisateur.
+              });
           } else if (payload.type === "account_suspended") {
             router.push("/login?reason=suspended");
             router.refresh();

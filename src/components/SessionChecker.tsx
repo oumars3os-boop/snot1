@@ -11,44 +11,57 @@ export default function SessionChecker() {
   useEffect(() => {
     if (pathname === "/login" || pathname === "/register") return;
 
-    // Tentative de resynchronisation automatique du cookie (Anti-perte de cookie sur anciens WebViews Android TV)
-    const storedToken = safeStorage.getItem("snot_native_token");
-    if (storedToken) {
-      fetch("/api/auth/sync-token", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: storedToken }),
-        credentials: "include",
-      }).catch(() => {});
-    }
+    let cancelled = false;
+    let checking = false;
 
-    const interval = setInterval(async () => {
+    const checkSession = async () => {
+      if (checking || cancelled) return;
+      checking = true;
       try {
         const res = await fetch("/api/session/check", {
           credentials: "same-origin",
           cache: "no-store",
         });
-        if (res.status === 401) {
-          const token = safeStorage.getItem("snot_native_token");
-          if (token) {
-            const syncRes = await fetch("/api/auth/sync-token", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ token }),
-              credentials: "include",
-            });
-            if (syncRes.ok) return; // Session restaurée sans rechargement
-          }
+        if (cancelled) return;
+        if (res.ok) return;
+        // Une panne réseau ou une erreur serveur temporaire ne doit jamais
+        // déconnecter l'utilisateur. La restauration n'est tentée que sur 401.
+        if (res.status !== 401) return;
 
+        const token = safeStorage.getItem("snot_native_token");
+        if (token) {
+          const syncRes = await fetch("/api/auth/sync-token", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token }),
+            credentials: "include",
+            cache: "no-store",
+          });
+          if (cancelled) return;
+          if (syncRes.ok) {
+            router.refresh();
+            return;
+          }
+        }
+
+        if (!cancelled) {
           router.replace("/login?reason=another_device");
           router.refresh();
         }
       } catch {
-        // Ignorer les erreurs réseau temporaires
+        // Les erreurs réseau temporaires sont réessayées au prochain contrôle.
+      } finally {
+        checking = false;
       }
-    }, 20000); // Toutes les 20 secondes
+    };
 
-    return () => clearInterval(interval);
+    void checkSession();
+    const interval = setInterval(() => void checkSession(), 20000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [pathname, router]);
 
   return null;

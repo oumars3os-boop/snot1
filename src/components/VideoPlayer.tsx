@@ -54,9 +54,11 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
         enableWorker: true,
         lowLatencyMode: false,
         liveSyncDurationCount: 3,
-        maxBufferLength: 120,    // 2 minutes de flux en mémoire tampon
-        maxMaxBufferLength: 180, // 3 minutes maximum
-        backBufferLength: 30,
+        maxBufferLength: 120,      // 120 secondes (2 minutes) de pré-buffering continu en arrière-plan
+        maxMaxBufferLength: 180,   // Mémorisation tampon jusqu'à 3 minutes max
+        backBufferLength: 60,      // Conserve 1 minute de retour en arrière en mémoire tampon
+        fragLoadingTimeOut: 20000,
+        manifestLoadingTimeOut: 15000,
         xhrSetup: function (xhr) {
           xhr.setRequestHeader("X-Requested-With", "com.canalplus.androidtv");
         },

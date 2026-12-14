@@ -49,11 +49,14 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
         return;
       }
 
+      // Configuration Avancée : Pré-buffering de 2 minutes (120s) en arrière-plan pour démarrage instantané
       hls = new Hls({
         enableWorker: true,
-        lowLatencyMode: true,
+        lowLatencyMode: false,
         liveSyncDurationCount: 3,
-        maxBufferLength: 15,
+        maxBufferLength: 120,    // 2 minutes de flux en mémoire tampon
+        maxMaxBufferLength: 180, // 3 minutes maximum
+        backBufferLength: 30,
         xhrSetup: function (xhr) {
           xhr.setRequestHeader("X-Requested-With", "com.canalplus.androidtv");
         },
@@ -145,7 +148,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
       {loading && !error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/80 gap-3">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
-          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Chargement de la vidéo…</p>
+          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Pré-buffering et chargement du flux (2 min)…</p>
         </div>
       )}
       {error && (

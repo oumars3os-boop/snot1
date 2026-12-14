@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import VideoPlayer from "./VideoPlayer";
 import type { ChannelLite } from "@/lib/catalog";
@@ -17,27 +17,65 @@ export default function WatchClient({
   const router = useRouter();
   const [channels, setChannels] = useState<ChannelLite[]>([]);
   const [showOverlay, setShowOverlay] = useState(false);
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [osdMsg, setOsdMsg] = useState<string | null>(null);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const hideOverlayTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const osdTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const selectedChannelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const numBufferRef = useRef("");
 
-  const go = (id: string | null) => id && router.push(`/watch/${encodeURIComponent(id)}`);
+  const go = (id: string | null) => {
+    if (!id) return;
+    numBufferRef.current = "";
+    setShowOverlay(false);
+    router.push(`/watch/${encodeURIComponent(id)}`);
+  };
 
-  useEffect(() => {
-    fetch("/api/channels?page=1&limit=20000")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.channels && data.channels.length > 0) {
+  const encodedId = typeof window !== "undefined" ? window.location.pathname.split("/").pop() : "";
+  let currentId = encodedId ?? "";
+  try { currentId = encodedId ? decodeURIComponent(encodedId) : ""; } catch {}
+  const currentIndex = channels.findIndex((channel) => channel.id === currentId);
+
+  const loadChannels = useCallback(async () => {
+    try {
+      const res = await fetch("/api/channels?page=1&limit=20000", { credentials: "same-origin", cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.channels && Array.isArray(data.channels)) {
           setChannels(data.channels);
         }
-      })
-      .catch(() => {});
+      }
+    } catch {}
   }, []);
 
-  function resetOverlayTimeout() {
-    if (hideOverlayTimerRef.current) clearTimeout(hideOverlayTimerRef.current);
-    hideOverlayTimerRef.current = setTimeout(() => setShowOverlay(false), 5000);
+  useEffect(() => {
+    void loadChannels();
+  }, [loadChannels]);
+
+  useEffect(() => {
+    if (currentIndex >= 0) setSelectedIndex(currentIndex);
+  }, [currentIndex]);
+
+  function showOsd(message: string, duration: number = 2500) {
+    setOsdMsg(message);
+    if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+    osdTimerRef.current = setTimeout(() => setOsdMsg(null), duration);
+  }
+
+  function moveSelection(delta: number) {
+    if (!channels.length) return;
+    setSelectedIndex((index) => (index + delta + channels.length) % channels.length);
+  }
+
+  function zap(delta: number) {
+    if (channels.length) {
+      const base = currentIndex >= 0 ? currentIndex : selectedIndex;
+      const nextIndex = (base + delta + channels.length) % channels.length;
+      go(channels[nextIndex].id);
+      return;
+    }
+    go(delta < 0 ? prevId : nextId);
   }
 
   async function commitNumericInput(digits: string) {
@@ -45,12 +83,10 @@ export default function WatchClient({
     if (!Number.isFinite(num) || num < 1) return;
     const channel = channels[num - 1];
     if (channel) {
-      setOsdMsg(`📺 #${num} : ${channel.name}`);
-      setTimeout(() => setOsdMsg(null), 2500);
+      showOsd(`📺 #${num} : ${channel.name}`);
       go(channel.id);
     } else {
-      setOsdMsg(`⚠️ Chaîne #${num} introuvable`);
-      setTimeout(() => setOsdMsg(null), 2500);
+      showOsd(`⚠️ Chaîne #${num} introuvable`);
     }
   }
 
@@ -60,9 +96,11 @@ export default function WatchClient({
 
       if (action.startsWith("NUM_")) {
         const digit = action.replace("NUM_", "");
+        const next = `${numBufferRef.current}${digit}`.slice(0, 6);
+        numBufferRef.current = next;
+        showOsd(`📺 Canal : ${next}`);
         if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => commitNumericInput(digit), 1200);
-        setOsdMsg(`📺 Canal : ${digit}`);
+        timerRef.current = setTimeout(() => void commitNumericInput(next), 1200);
         return;
       }
 
@@ -75,28 +113,43 @@ export default function WatchClient({
         return;
       }
 
-      if (action === "CH_UP" || action === "UP") {
+      // Flèches HAUT et BAS : Affichage de la liste avec logos et sélection
+      if (action === "UP" || action === "DOWN") {
         e.preventDefault();
-        go(nextId);
+        if (!showOverlay) {
+          setShowOverlay(true);
+          setSelectedIndex(currentIndex >= 0 ? currentIndex : 0);
+        } else {
+          moveSelection(action === "UP" ? -1 : 1);
+        }
         return;
       }
 
-      if (action === "CH_DOWN" || action === "DOWN") {
+      // Flèches GAUCHE et DROITE : Zapping rapide sans afficher la liste
+      if (action === "LEFT") {
         e.preventDefault();
-        go(prevId);
+        zap(-1);
         return;
       }
 
-      if (action === "LEFT" || action === "RIGHT" || action === "OK") {
+      if (action === "RIGHT") {
         e.preventDefault();
-        setShowOverlay((prev) => !prev);
-        resetOverlayTimeout();
+        zap(1);
+        return;
+      }
+
+      if (action === "OK") {
+        e.preventDefault();
+        if (showOverlay && channels[selectedIndex]) {
+          go(channels[selectedIndex].id);
+        } else {
+          setShowOverlay((prev) => !prev);
+        }
         return;
       }
 
       if (action === "INFO") {
-        setOsdMsg(`📺 ${title}`);
-        setTimeout(() => setOsdMsg(null), 3000);
+        showOsd(`📺 ${title}`, 3000);
         return;
       }
     }
@@ -105,9 +158,8 @@ export default function WatchClient({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       if (timerRef.current) clearTimeout(timerRef.current);
-      if (hideOverlayTimerRef.current) clearTimeout(hideOverlayTimerRef.current);
     };
-  }, [channels, showOverlay, prevId, nextId, backHref, router, title]);
+  }, [channels, showOverlay, selectedIndex, currentIndex, prevId, nextId, backHref, router, title]);
 
   return (
     <div className="fixed inset-0 z-50 flex h-screen w-screen overflow-hidden bg-black select-none">
@@ -115,7 +167,7 @@ export default function WatchClient({
         <VideoPlayer url={url} hls={kind === "live"} />
       </div>
 
-      {/* Petit bouton carré en bas de l'écran (Décodeur TV OSD) activé automatiquement */}
+      {/* Bouton carré en bas de l'écran activé automatiquement */}
       <button
         onClick={() => setShowOverlay((prev) => !prev)}
         className="absolute bottom-4 left-4 z-50 flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-900/90 border border-zinc-700 text-white shadow-2xl hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500 transition animate-pulse"
@@ -130,6 +182,7 @@ export default function WatchClient({
         </div>
       )}
 
+      {/* Liste des chaînes (Flèches Haut/Bas + Touche OK pour valider) */}
       {showOverlay && (
         <div className="absolute inset-y-0 right-0 z-45 flex w-80 flex-col border-l border-zinc-800 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-md transition-all">
           <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
@@ -143,23 +196,33 @@ export default function WatchClient({
           </div>
 
           <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-            {channels.map((c, idx) => (
-              <button
-                key={c.id}
-                onClick={() => go(c.id)}
-                className="group flex w-full items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900 p-2.5 text-left transition hover:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500"
-              >
-                <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-zinc-950 text-xs font-bold text-brand-400">
-                  #{idx + 1}
-                </span>
-                <div className="h-8 w-8 flex-shrink-0 overflow-hidden rounded bg-zinc-950 flex items-center justify-center">
-                  <SmartImg src={imgSrc(c.logo)} fallback={c.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-semibold text-white group-hover:text-brand-300">{c.name}</p>
-                </div>
-              </button>
-            ))}
+            {channels.map((c, idx) => {
+              const isSelected = selectedIndex === idx;
+              return (
+                <button
+                  key={c.id}
+                  ref={isSelected ? selectedChannelButtonRef : null}
+                  onClick={() => {
+                    setSelectedIndex(idx);
+                    go(c.id);
+                  }}
+                  className={`group flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition focus:outline-none ${
+                    isSelected ? "border-brand-300 bg-brand-600/40 ring-2 ring-brand-300" : "border-zinc-800 bg-zinc-900 hover:border-brand-500"
+                  }`}
+                >
+                  <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-zinc-950 text-xs font-bold text-brand-400">
+                    #{idx + 1}
+                  </span>
+                  <div className="h-8 w-8 flex-shrink-0 overflow-hidden rounded bg-zinc-950 flex items-center justify-center">
+                    <SmartImg src={imgSrc(c.logo)} fallback={c.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-white group-hover:text-brand-300">{c.name}</p>
+                    {c.group && <p className="truncate text-[10px] text-zinc-400">{c.group}</p>}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

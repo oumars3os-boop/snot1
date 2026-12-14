@@ -1,8 +1,6 @@
 "use client";
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Capacitor } from "@capacitor/core";
-import { AuthSessionBridge } from "@/lib/authSessionBridge";
 
 type Audience = "admin" | "client" | "any";
 
@@ -54,31 +52,6 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
       } catch {}
     }
 
-    try {
-      if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
-        const nativeCookie = await AuthSessionBridge.flushAndVerifySessionCookie();
-        if (!nativeCookie.sessionCookiePresent) {
-          setBusy(false);
-          setError("Le serveur a accepté la connexion, mais Android n’a pas conservé le cookie de session. Vérifiez la date/heure de la box et réessayez.");
-          return;
-        }
-      }
-      const sessionResponse = await fetch("/api/auth/me", {
-        credentials: "include",
-        cache: "no-store",
-      });
-      const session = await sessionResponse.json().catch(() => ({}));
-      if (!sessionResponse.ok || !session.user) {
-        setBusy(false);
-        setError("Connexion acceptée, mais la session n’a pas été conservée par l’appareil. Vérifiez les cookies puis réessayez.");
-        return;
-      }
-    } catch {
-      setBusy(false);
-      setError("La session a été créée mais ne peut pas être vérifiée. Vérifiez la connexion puis réessayez.");
-      return;
-    }
-
     const next = search.get("next");
     const target = next && next.startsWith("/") && !next.startsWith("//")
       ? next
@@ -86,6 +59,7 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
       ? "/playlists"
       : "/";
     router.replace(target);
+    router.refresh();
   }
 
   return (

@@ -1,24 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
 import { countUsers, createUser, getUserByPhone } from "@/lib/db";
-import { hashPassword, signSessionToken, setSessionCookie, getAdminUser, isHttps } from "@/lib/auth";
+import { hashPassword, signSessionToken, setSessionCookie, sessionCookieOptions, getAdminUser, isHttps } from "@/lib/auth";
 import { openSession } from "@/lib/session";
 import { normalizePhone, isValidPhone } from "@/lib/phone";
 import { parseDevice } from "@/lib/device";
 import { getHostMode, readHostEnv } from "@/lib/hosts";
+import { COOKIE_NAME } from "@/lib/constants";
 
 // Création de compte admin : premier compte (bootstrap), admin connecté, ou via Clé Secrète Développeur (DEV_SECRET / AUTH_SECRET).
 export async function POST(req: NextRequest) {
+  const isFormSubmission = req.headers.get("content-type")?.split(";")[0].trim() === "application/x-www-form-urlencoded";
+  const fail = (error: string, status: number, reason: string) =>
+    isFormSubmission
+      ? NextResponse.redirect(new URL(`/login?reason=${reason}`, req.url), 303)
+      : NextResponse.json({ error }, { status });
+
   try {
     if (getHostMode(req.headers.get("x-forwarded-host") ?? req.headers.get("host"), readHostEnv()) === "client") {
-      return NextResponse.json({ error: "Création de compte indisponible sur l'URL client." }, { status: 403 });
+      return fail("Création de compte indisponible sur l'URL client.", 403, "wrong_host");
     }
-    const body = await req.json();
-    const phone = normalizePhone(String(body.phone ?? ""));
+    const body = isFormSubmission
+      ? Object.fromEntries(await req.formData())
+      : await req.json();
+    const phone = normalizePhone(String(body.phone ?? body.username ?? ""));
     const password = String(body.password ?? "");
     const devSecret = String(body.devSecret ?? "").trim();
 
-    if (!isValidPhone(phone)) return NextResponse.json({ error: "Numéro invalide" }, { status: 400 });
-    if (password.length < 6) return NextResponse.json({ error: "Mot de passe trop court (6 min)" }, { status: 400 });
+    if (!isValidPhone(phone)) return fail("Numéro invalide", 400, "invalid_phone");
+    if (password.length < 6) return fail("Mot de passe trop court (6 min)", 400, "weak_password");
 
     const totalUsers = await countUsers();
     const currentAdmin = await getAdminUser();
@@ -29,19 +38,25 @@ export async function POST(req: NextRequest) {
 
     // Inscription fermée si des utilisateurs existent déjà, SAUF si autorisé par clé secrète développeur ou un admin connecté
     if (totalUsers > 0 && !currentAdmin && !isDevAuthorized) {
-      return NextResponse.json(
-        { error: "Inscription restreinte : fournissez la clé secrète développeur ou connectez-vous avec un compte admin." },
-        { status: 403 }
-      );
+      return fail("Inscription restreinte : fournissez la clé secrète développeur ou connectez-vous avec un compte admin.", 403, "registration_closed");
     }
 
-    if (await getUserByPhone(phone)) return NextResponse.json({ error: "Numéro déjà utilisé" }, { status: 409 });
+    if (await getUserByPhone(phone)) return fail("Numéro déjà utilisé", 409, "phone_used");
 
     const user = await createUser(phone, await hashPassword(password), "admin");
     const jti = await openSession(user.id, parseDevice(req.headers.get("user-agent")), req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? null);
-    await setSessionCookie(await signSessionToken(user, jti), isHttps(req));
+    const token = await signSessionToken(user, jti);
+    if (isFormSubmission) {
+      const response = NextResponse.redirect(new URL("/playlists", req.url), 303);
+      response.cookies.set(COOKIE_NAME, token, sessionCookieOptions(isHttps(req)));
+      return response;
+    }
+
+    await setSessionCookie(token, isHttps(req));
     return NextResponse.json({ ok: true, role: "admin" });
   } catch (e: any) {
+    console.error("register:", e);
+    if (isFormSubmission) return NextResponse.redirect(new URL("/login?reason=server_error", req.url), 303);
     return NextResponse.json({ error: e.message ?? "Erreur" }, { status: 500 });
   }
 }

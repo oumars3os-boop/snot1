@@ -25,6 +25,10 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     expired: "Votre abonnement a expiré.",
     wrong_host: "Cette connexion n’est pas autorisée depuis cette adresse.",
     server_error: "Impossible de vous connecter pour le moment. Réessayez plus tard.",
+    invalid_phone: "Le numéro saisi n’est pas valide.",
+    weak_password: "Le mot de passe doit contenir au moins 6 caractères.",
+    registration_closed: "Inscription restreinte : connectez-vous avec un compte admin ou utilisez la clé développeur.",
+    phone_used: "Ce numéro est déjà utilisé.",
   };
   let notice: string | undefined = reason && Object.prototype.hasOwnProperty.call(notices, reason) ? notices[reason] : undefined;
 

@@ -117,6 +117,7 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
                   type="password"
                   value={devSecret}
                   onChange={(e) => setDevSecret(e.target.value)}
+                  name="devSecret"
                   placeholder="Clé secrète développeur (DEV_SECRET)"
                   className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs outline-none focus:border-brand-500"
                 />

@@ -2,10 +2,10 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { openInVlc } from "@/lib/vlc";
+import VideoPlayer from "./VideoPlayer";
 
 export default function WatchClient({
-  url, title, backHref,
+  url, title, kind, backHref,
 }: {
   url: string; title: string; kind: string; ext?: string; prevId: string | null; nextId: string | null; backHref: string;
   isClient: boolean; subscriptionExpiresAt: string | null; channelCacheScope: string;
@@ -13,35 +13,20 @@ export default function WatchClient({
   const router = useRouter();
 
   useEffect(() => {
-    // Lancement automatique instantané dans l'application VLC
     try {
-      openInVlc(url, title);
-    } catch {
-      // Fallback si bloqué
-    }
-  }, [url, title]);
+      sessionStorage.setItem("snot_returned_menu", "true");
+    } catch {}
+  }, []);
 
   return (
-    <div className="flex min-h-[70vh] flex-col items-center justify-center p-6 text-center space-y-6 select-none">
-      <div className="rounded-3xl border border-zinc-800 bg-zinc-900 p-8 max-w-md w-full shadow-2xl space-y-5">
-        <span className="text-6xl animate-pulse">📙</span>
-        <div className="space-y-1">
-          <h1 className="text-xl font-bold text-white">{title}</h1>
-          <p className="text-xs text-zinc-400">Lecture exclusive via l'application externe VLC</p>
-        </div>
-        <button
-          onClick={() => openInVlc(url, title)}
-          className="w-full rounded-xl bg-orange-600 px-6 py-4 text-base font-bold text-white hover:bg-orange-500 shadow-xl transition focus:outline-none focus:ring-4 focus:ring-orange-500"
-        >
-          📙 Lancer dans VLC
-        </button>
-        <button
-          onClick={() => router.push(backHref)}
-          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-6 py-3 text-sm font-semibold text-zinc-300 hover:bg-zinc-900 transition"
-        >
-          ← Retour aux chaînes
-        </button>
-      </div>
+    <div className="fixed inset-0 z-50 bg-black flex items-center justify-center overflow-hidden w-screen h-screen">
+      <VideoPlayer url={url} hls={kind === "live"} />
+      <button
+        onClick={() => router.push(backHref)}
+        className="absolute top-4 right-4 z-[60] rounded-full bg-zinc-900/80 border border-zinc-700 px-4 py-2 text-sm font-bold text-white hover:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-brand-500"
+      >
+        ✕ Fermer
+      </button>
     </div>
   );
 }

@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { openInVlc } from "@/lib/vlc";
 
 export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: string; poster?: string; hls?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -75,7 +74,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
           hls.recoverMediaError();
           hls.startLoad();
         } catch {
-          setError("Le flux vidéo bloque sur cette Box TV.");
+          setError("Erreur de décodage vidéo.");
         }
       });
 
@@ -88,7 +87,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
         }
       }, 5000);
 
-      // Watchdog anti-freeze (si bloqué > 4s, affiche le bouton lecteur externe)
+      // Watchdog anti-freeze
       let lastTime = 0;
       let stuckCount = 0;
       watchdogInterval = setInterval(() => {
@@ -96,7 +95,14 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
         if (video.currentTime === lastTime) {
           stuckCount++;
           if (stuckCount >= 4) {
-            setError("Le navigateur de la Box TV ne parvient pas à décoder ce flux.");
+            stuckCount = 0;
+            if (hls) {
+              hls.recoverMediaError();
+              hls.startLoad();
+            } else {
+              video.load();
+              forcePlay();
+            }
           }
         } else {
           stuckCount = 0;
@@ -136,41 +142,15 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
         className="w-full h-full object-contain bg-black"
       />
 
-      {/* Bouton de secours permanent anti-blocage Box Android TV */}
-      <div className="absolute top-4 left-4 z-[60] flex items-center gap-3">
-        <button
-          onClick={() => openInVlc(url, "Diffusion TV")}
-          className="rounded-xl bg-orange-600 border border-orange-500 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-2xl hover:bg-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500 animate-pulse flex items-center gap-2"
-          title="Ouvrir dans le lecteur externe (Anti-Freeze Box TV)"
-        >
-          <span>🚀 Lancer dans le lecteur externe (VLC / MX Player)</span>
-        </button>
-      </div>
-
       {loading && !error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/80 gap-3">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
-          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Connexion au flux vidéo…</p>
-          <button
-            onClick={() => openInVlc(url, "Diffusion TV")}
-            className="mt-4 rounded-xl bg-orange-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-orange-500"
-          >
-            📙 Ouvrir directement dans VLC (Anti-Blocage Box TV)
-          </button>
+          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Chargement de la vidéo…</p>
         </div>
       )}
       {error && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/95 p-6 text-center gap-4">
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/95 p-6 text-center gap-2">
           <p className="text-base font-bold text-red-400">⚠️ {error}</p>
-          <p className="text-xs text-zinc-400 max-w-md">
-            Les navigateurs des box Android TV bloquent parfois certains codecs HLS lourds. Utilisez le lecteur externe matériel pour une lecture 100% fluide sans freeze.
-          </p>
-          <button
-            onClick={() => openInVlc(url, "Diffusion TV")}
-            className="rounded-xl bg-orange-600 px-6 py-3.5 text-sm font-bold text-white hover:bg-orange-500 shadow-xl"
-          >
-            🚀 Ouvrir dans le lecteur externe (Zéro Freeze)
-          </button>
         </div>
       )}
     </div>

@@ -19,7 +19,7 @@ SNOTV est une application de streaming IPTV (Live TV, Films, Séries) avec une b
    ```bash
    npm install
    ```
-2. Copier `.env.example` vers `.env.local`, choisir un seul moteur de base de données et renseigner ses identifiants ainsi que `AUTH_SECRET`. Pour Turso, `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` sont tous deux requis.
+2. Copier `.env.example` vers `.env.local`, choisir un seul moteur de base de données et renseigner ses identifiants ainsi que `SESSION_SECRET` (au moins 32 octets aléatoires). Pour Turso, `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` sont tous deux requis.
 3. Lancer le serveur de développement :
    ```bash
    npm run dev
@@ -31,7 +31,7 @@ SNOTV est une application de streaming IPTV (Live TV, Films, Séries) avec une b
 
 ## Configuration du serveur
 
-Le serveur doit recevoir `AUTH_SECRET` et les identifiants d'un seul backend : `POSTGRES_URL` (PostgreSQL), ou `TURSO_DATABASE_URL` avec `TURSO_AUTH_TOKEN` (Turso). `LIBSQL_URL` et `LIBSQL_AUTH_TOKEN` sont des alias facultatifs. Ne publiez aucun secret dans `NEXT_PUBLIC_*`, Git ou l'application Android.
+Le serveur doit recevoir `SESSION_SECRET` (ou l'ancien alias `AUTH_SECRET`) et les identifiants d'un seul backend : `POSTGRES_URL` (PostgreSQL), ou `TURSO_DATABASE_URL` avec `TURSO_AUTH_TOKEN` (Turso). Pour conserver les sessions existantes lors d'une migration de variable, donnez à `SESSION_SECRET` la valeur actuelle de `AUTH_SECRET`. `LIBSQL_URL` et `LIBSQL_AUTH_TOKEN` sont des alias facultatifs. Ne publiez aucun secret dans `NEXT_PUBLIC_*`, Git ou l'application Android.
 
 Le dépôt contient des configurations pour le déploiement VPS/PM2, Fly.io, Vercel et Docker. Il ne contient pas de configuration Netlify. Sur VPS/PM2, vérifiez que les variables sont présentes dans l'environnement du processus Node, puis redémarrez PM2 après leur modification.
 

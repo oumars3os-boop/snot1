@@ -25,7 +25,7 @@ export async function signSessionToken(user: { id: number; role: string }, jti: 
   return new SignJWT({ sub: String(user.id), role: user.role, jti })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime("30d")
+    .setExpirationTime("7d")
     .sign(authSecret());
 }
 export interface AuthedUser { id: number; phone: string; role: "admin" | "client"; jti: string; expiresAt: string | null; }
@@ -63,7 +63,7 @@ export function sessionCookieOptions(secure: boolean) {
     sameSite: "lax" as const,
     secure: secure || process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 24 * 30,
+    maxAge: 60 * 60 * 24 * 7,
   };
 }
 export async function setSessionCookie(token: string, secure: boolean): Promise<void> {

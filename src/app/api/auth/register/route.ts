@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
 
     const totalUsers = await countUsers();
     const currentAdmin = await getAdminUser();
-    const expectedDevSecret = (process.env.DEV_SECRET || process.env.AUTH_SECRET || "").trim();
+    const expectedDevSecret = (process.env.DEV_SECRET || process.env.SESSION_SECRET || process.env.AUTH_SECRET || "").trim();
 
     const isDevAuthorized =
       Boolean(devSecret) && Boolean(expectedDevSecret) && devSecret === expectedDevSecret;

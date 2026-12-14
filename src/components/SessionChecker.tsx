@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { safeStorage } from "@/lib/safeStorage";
 
 export default function SessionChecker() {
   const router = useRouter();
@@ -10,8 +11,8 @@ export default function SessionChecker() {
   useEffect(() => {
     if (pathname === "/login" || pathname === "/register") return;
 
-    // Tentative de resynchronisation automatique du cookie depuis localStorage (Anti-perte de cookie WebView TV)
-    const storedToken = typeof window !== "undefined" ? localStorage.getItem("snot_native_token") : null;
+    // Tentative de resynchronisation automatique du cookie (Anti-perte de cookie sur anciens WebViews Android TV)
+    const storedToken = safeStorage.getItem("snot_native_token");
     if (storedToken) {
       fetch("/api/auth/sync-token", {
         method: "POST",
@@ -28,8 +29,7 @@ export default function SessionChecker() {
           cache: "no-store",
         });
         if (res.status === 401) {
-          // Si le cookie est expiré ou invalidé mais qu'un token local existe, on tente une resynchro avant de rediriger
-          const token = localStorage.getItem("snot_native_token");
+          const token = safeStorage.getItem("snot_native_token");
           if (token) {
             const syncRes = await fetch("/api/auth/sync-token", {
               method: "POST",
@@ -37,7 +37,7 @@ export default function SessionChecker() {
               body: JSON.stringify({ token }),
               credentials: "include",
             });
-            if (syncRes.ok) return; // Session restaurée avec succès !
+            if (syncRes.ok) return; // Session restaurée sans rechargement
           }
 
           router.replace("/login?reason=another_device");

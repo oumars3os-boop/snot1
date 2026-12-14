@@ -1,6 +1,7 @@
 "use client";
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { safeStorage } from "@/lib/safeStorage";
 
 type Audience = "admin" | "client" | "any";
 
@@ -47,9 +48,7 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
     }
 
     if (data.token) {
-      try {
-        localStorage.setItem("snot_native_token", data.token);
-      } catch {}
+      safeStorage.setItem("snot_native_token", data.token);
     }
 
     const next = search.get("next");

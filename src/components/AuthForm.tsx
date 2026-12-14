@@ -48,6 +48,12 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
       return;
     }
 
+    if (data.token) {
+      try {
+        localStorage.setItem("snot_native_token", data.token);
+      } catch {}
+    }
+
     try {
       if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
         const nativeCookie = await AuthSessionBridge.flushAndVerifySessionCookie();

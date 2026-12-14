@@ -57,16 +57,18 @@ export async function getAdminUser(): Promise<AuthedUser | null> {
   return u && u.role === "admin" ? u : null;
 }
 
-export async function setSessionCookie(token: string, _secure: boolean): Promise<void> {
-  const store = await cookies();
-  // Forcer secure: false pour garantir une compatibilité 100% WebView TV (évite le rejet des cookies sur les box Android TV)
-  store.set(COOKIE_NAME, token, {
+export function sessionCookieOptions(secure: boolean) {
+  return {
     httpOnly: true,
-    sameSite: "lax",
-    secure: false,
+    sameSite: "lax" as const,
+    secure: secure || process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 60 * 60 * 24 * 30,
-  });
+  };
+}
+export async function setSessionCookie(token: string, secure: boolean): Promise<void> {
+  const store = await cookies();
+  store.set(COOKIE_NAME, token, sessionCookieOptions(secure));
 }
 export async function clearSessionCookie(): Promise<void> {
   const store = await cookies();

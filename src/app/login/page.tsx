@@ -19,7 +19,14 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
 
   const sp = await searchParams;
   const reason = Array.isArray(sp.reason) ? sp.reason[0] : sp.reason;
-  let notice: string | undefined = reason === "another_device" ? "Votre compte a été connecté sur un autre appareil." : undefined;
+  const notices: Record<string, string> = {
+    another_device: "Votre compte a été connecté sur un autre appareil.",
+    invalid_credentials: "Identifiants incorrects. Vérifiez votre adresse MAC ou votre téléphone et votre mot de passe.",
+    expired: "Votre abonnement a expiré.",
+    wrong_host: "Cette connexion n’est pas autorisée depuis cette adresse.",
+    server_error: "Impossible de vous connecter pour le moment. Réessayez plus tard.",
+  };
+  let notice: string | undefined = reason && Object.prototype.hasOwnProperty.call(notices, reason) ? notices[reason] : undefined;
 
   try {
     const user = await getCurrentUser();

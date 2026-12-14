@@ -1,4 +1,5 @@
 import { getCurrentUser } from "@/lib/auth";
+import { redirect } from "next/navigation";
 import { pageChannels } from "@/lib/catalog";
 import { readParams, type SP } from "@/lib/params";
 import Header from "@/components/Header";
@@ -10,6 +11,7 @@ export const metadata = { title: "TV en direct — SNOT" };
 
 export default async function LiveTvPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await getCurrentUser();
+  if (!user) redirect("/login");
   const { q, group, page } = readParams(await searchParams);
 
   let data: Awaited<ReturnType<typeof pageChannels>> | null = null;

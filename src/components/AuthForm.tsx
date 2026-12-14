@@ -32,7 +32,7 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-        credentials: "include",
+        credentials: "same-origin",
         cache: "no-store",
       });
     } catch {
@@ -87,7 +87,7 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
           {mode === "login" ? "Adresse MAC (ou téléphone) et mot de passe." : "Créez un compte administrateur (premier compte ou option développeur)."}
         </p>
         {notice && <p className="mb-4 rounded-lg border border-red-900/60 bg-red-950/30 p-3 text-xs text-red-300">{notice}</p>}
-        <form onSubmit={submit} className="space-y-3" autoComplete="on">
+        <form method="post" action={`/api/auth/${mode}`} onSubmit={submit} className="space-y-3" autoComplete="on">
           <input
             value={phone} onChange={(e) => setPhone(e.target.value)}
             placeholder="00:1A:79:XX:XX:XX ou Téléphone" autoComplete="username"

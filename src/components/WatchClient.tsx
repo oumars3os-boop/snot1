@@ -170,10 +170,10 @@ export default function WatchClient({
       {/* Bouton carré en bas de l'écran activé automatiquement */}
       <button
         onClick={() => setShowOverlay((prev) => !prev)}
-        className="absolute bottom-4 left-4 z-50 flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-900/90 border border-zinc-700 text-white shadow-2xl hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500 transition animate-pulse"
+        className="absolute bottom-5 right-5 z-[70] flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-brand-400/60 bg-zinc-950/95 px-4 py-3 text-sm font-extrabold text-white shadow-2xl hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500"
         title="Liste des chaînes (Décodeur)"
       >
-        📺
+        📺 CHAÎNES
       </button>
 
       {osdMsg && (
@@ -184,7 +184,7 @@ export default function WatchClient({
 
       {/* Liste des chaînes (Flèches Haut/Bas + Touche OK pour valider) */}
       {showOverlay && (
-        <div className="absolute inset-y-0 right-0 z-45 flex w-80 flex-col border-l border-zinc-800 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-md transition-all">
+        <div className="absolute inset-y-0 right-0 z-[60] flex w-[min(88vw,22rem)] flex-col border-l border-zinc-700 bg-zinc-950/98 p-4 shadow-2xl backdrop-blur-md transition-all">
           <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
             <h2 className="text-sm font-bold text-white">📺 Canaux ({channels.length})</h2>
             <button
@@ -195,6 +195,10 @@ export default function WatchClient({
             </button>
           </div>
 
+          <div className="mb-3 grid grid-cols-2 gap-2">
+            <button onClick={() => zap(-1)} className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-white">▲ Chaîne précédente</button>
+            <button onClick={() => zap(1)} className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-white">▼ Chaîne suivante</button>
+          </div>
           <div className="flex-1 overflow-y-auto space-y-2 pr-1">
             {channels.map((c, idx) => {
               const isSelected = selectedIndex === idx;

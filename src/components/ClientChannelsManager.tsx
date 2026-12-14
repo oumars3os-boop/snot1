@@ -36,6 +36,39 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   // Modal plein écran pour zoomer/activer le son d'une chaîne
   const [modalUrl, setModalUrl] = useState<string | null>(null);
   const [modalTitle, setModalTitle] = useState("");
+  const modalVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Le lecteur agrandi utilise aussi HLS.js : un simple <video src> ne lit pas
+  // les playlists M3U8 dans beaucoup de WebView Android.
+  useEffect(() => {
+    const video = modalVideoRef.current;
+    if (!video || !modalUrl) return;
+    let cancelled = false;
+    let hls: any = null;
+    const start = async () => {
+      const { default: Hls } = await import("hls.js");
+      if (cancelled) return;
+      if (Hls.isSupported()) {
+        hls = new Hls({ enableWorker: true, lowLatencyMode: true, maxBufferLength: 8, maxMaxBufferLength: 16, liveSyncDurationCount: 3 });
+        hls.loadSource(modalUrl);
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          video.play().catch(() => { video.muted = true; void video.play(); });
+        });
+      } else {
+        video.src = modalUrl;
+        video.play().catch(() => { video.muted = true; void video.play(); });
+      }
+    };
+    void start().catch(() => undefined);
+    return () => {
+      cancelled = true;
+      hls?.destroy();
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [modalUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -321,7 +354,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
       </div>
 
       {/* Grille paginée : exactement 12 carreaux visibles */}
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 p-2 rounded-xl border border-zinc-800 bg-black/40 min-h-[480px]">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 p-2 rounded-xl border border-zinc-800 bg-black/40 min-h-[480px]">
         {loadState === "loading" && <p className="col-span-full py-20 text-center text-sm text-zinc-400">Chargement du catalogue…</p>}
         {loadState === "error" && (
           <div className="col-span-full py-20 text-center text-sm text-red-400" role="alert">
@@ -386,7 +419,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 p-4">
           <div className="relative w-full max-w-4xl aspect-video bg-black rounded-2xl overflow-hidden border border-zinc-800 shadow-2xl">
             <video
-              src={modalUrl}
+              ref={modalVideoRef}
               autoPlay
               controls
               playsInline
@@ -465,20 +498,20 @@ function ChannelPreviewTile({
     setStatus("loading");
     onStatusChange("loading");
 
-    // Timeout de 10 secondes pour détecter "Hors service"
+    // Laisser le temps au fournisseur et au manifeste HLS de répondre.
     timeoutRef.current = setTimeout(() => {
-      if (!cancelled && status === "loading") {
+      if (!cancelled && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
         setStatus("offline");
         onStatusChange("offline");
       }
-    }, 10000);
+    }, 22000);
 
     // Les chaînes du catalogue sont des flux live. Le ticket signé chiffre l'URL
     // d'origine, donc son extension n'est pas visible côté navigateur.
     import("hls.js").then(({ default: Hls }) => {
       if (cancelled) return;
       if (Hls.isSupported()) {
-        const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+        const hls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 4, maxBufferLength: 3, maxMaxBufferLength: 6, maxBufferSize: 8 * 1000 * 1000, liveSyncDurationCount: 3, capLevelToPlayerSize: true, manifestLoadingTimeOut: 12000, manifestLoadingMaxRetry: 2, fragLoadingTimeOut: 15000, fragLoadingMaxRetry: 2 });
         hlsRef.current = hls;
         hls.loadSource(ticketUrl);
         hls.attachMedia(video);
@@ -490,12 +523,22 @@ function ChannelPreviewTile({
             onStatusChange("online");
           }).catch(() => {});
         });
+        let fatalRetries = 0;
         hls.on(Hls.Events.ERROR, (_e, data) => {
-          if (data?.fatal) {
-            if (timeoutRef.current) clearTimeout(timeoutRef.current);
-            setStatus("offline");
-            onStatusChange("offline");
+          if (!data?.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && fatalRetries < 2) {
+            fatalRetries += 1;
+            hls.startLoad();
+            return;
           }
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && fatalRetries < 2) {
+            fatalRetries += 1;
+            hls.recoverMediaError();
+            return;
+          }
+          if (timeoutRef.current) clearTimeout(timeoutRef.current);
+          setStatus("offline");
+          onStatusChange("offline");
         });
       } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
         video.src = ticketUrl;

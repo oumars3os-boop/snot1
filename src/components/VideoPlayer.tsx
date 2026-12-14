@@ -5,127 +5,138 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
   const videoRef = useRef<HTMLVideoElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [needsSoundTap, setNeedsSoundTap] = useState(false);
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !url) return;
+
+    let cancelled = false;
+    let hls: any = null;
+    let retryCount = 0;
     setLoading(true);
     setError(null);
-
+    setNeedsSoundTap(false);
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
     video.muted = false;
-    video.volume = 1.0;
+    video.volume = 1;
 
-    let hls: any = null;
-    let cancelled = false;
-    let watchdogInterval: NodeJS.Timeout | null = null;
-    let refreshInterval: NodeJS.Timeout | null = null;
-
-    const forcePlay = () => {
-      video.muted = false;
-      video.volume = 1.0;
-      const p = video.play();
-      if (p !== undefined) {
-        p.catch(() => {
-          video.muted = true;
-          video.play().catch(() => {});
-        });
+    const play = async () => {
+      if (cancelled) return;
+      try {
+        await video.play();
+        setNeedsSoundTap(false);
+      } catch {
+        // Les WebView Android bloquent parfois l'autoplay avec son après une navigation.
+        // On démarre muet pour ne pas laisser l'écran bloqué, puis l'utilisateur peut activer le son.
+        if (cancelled) return;
+        video.muted = true;
+        try {
+          await video.play();
+          setNeedsSoundTap(true);
+        } catch {
+          setError("Lecture bloquée par le navigateur. Appuie sur Lecture pour démarrer.");
+        }
       }
     };
 
-    const initPlayer = async () => {
-      const isM3u8 = url.toLowerCase().includes(".m3u8");
-      if (!isHls || !isM3u8) {
+    const init = async () => {
+      // Un lien signé /api/stream?... ne contient plus .m3u8 : le type de contenu
+      // (live) doit donc décider d'utiliser HLS, pas l'extension visible de l'URL.
+      if (!isHls) {
         video.src = url;
-        forcePlay();
+        video.load();
+        await play();
         return;
       }
 
-      const Hls = (await import("hls.js")).default;
+      const { default: Hls } = await import("hls.js");
       if (cancelled) return;
 
-      if (!Hls.isSupported()) {
-        video.src = url;
-        forcePlay();
+      if (Hls.isSupported()) {
+        hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: true,
+          backBufferLength: 10,
+          maxBufferLength: 8,
+          maxMaxBufferLength: 16,
+          maxBufferSize: 24 * 1000 * 1000,
+          liveSyncDurationCount: 3,
+          liveMaxLatencyDurationCount: 6,
+          manifestLoadingTimeOut: 15000,
+          manifestLoadingMaxRetry: 3,
+          levelLoadingTimeOut: 15000,
+          levelLoadingMaxRetry: 3,
+          fragLoadingTimeOut: 20000,
+          fragLoadingMaxRetry: 4,
+          startFragPrefetch: true,
+          capLevelToPlayerSize: true,
+        });
+
+        hls.on(Hls.Events.MANIFEST_PARSED, async () => {
+          if (cancelled) return;
+          setLoading(false);
+          await play();
+        });
+        hls.on(Hls.Events.FRAG_LOADED, () => {
+          if (!cancelled) setLoading(false);
+        });
+        hls.on(Hls.Events.ERROR, (_event: unknown, data: any) => {
+          if (cancelled || !data?.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCount < 4) {
+            retryCount += 1;
+            hls?.startLoad();
+            return;
+          }
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && retryCount < 4) {
+            retryCount += 1;
+            hls?.recoverMediaError();
+            return;
+          }
+          setLoading(false);
+          setError(data.details ? `Flux indisponible (${data.details}).` : "Impossible de lire ce flux.");
+        });
+        hls.loadSource(url);
+        hls.attachMedia(video);
         return;
       }
 
-      // Configuration Avancée : Pré-buffering de 2 minutes (120s) en arrière-plan pour démarrage instantané
-      hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        liveSyncDurationCount: 3,
-        maxBufferLength: 120,      // 120 secondes (2 minutes) de pré-buffering continu en arrière-plan
-        maxMaxBufferLength: 180,   // Mémorisation tampon jusqu'à 3 minutes max
-        backBufferLength: 60,      // Conserve 1 minute de retour en arrière en mémoire tampon
-        fragLoadingTimeOut: 20000,
-        manifestLoadingTimeOut: 15000,
-        xhrSetup: function (xhr) {
-          xhr.setRequestHeader("X-Requested-With", "com.canalplus.androidtv");
-        },
-      });
-
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        setLoading(false);
-        forcePlay();
-      });
-
-      hls.on(Hls.Events.FRAG_LOADED, () => {
-        setLoading(false);
-      });
-
-      hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
-        if (!data?.fatal) return;
-        try {
-          hls.recoverMediaError();
-          hls.startLoad();
-        } catch {
-          setError("Erreur de décodage vidéo.");
-        }
-      });
-
-      hls.loadSource(url);
-      hls.attachMedia(video);
-
-      refreshInterval = setInterval(() => {
-        if (hls && !cancelled) {
-          try { hls.startLoad(); } catch {}
-        }
-      }, 5000);
-
-      // Watchdog anti-freeze
-      let lastTime = 0;
-      let stuckCount = 0;
-      watchdogInterval = setInterval(() => {
-        if (!video || video.paused || video.ended) return;
-        if (video.currentTime === lastTime) {
-          stuckCount++;
-          if (stuckCount >= 4) {
-            stuckCount = 0;
-            if (hls) {
-              hls.recoverMediaError();
-              hls.startLoad();
-            } else {
-              video.load();
-              forcePlay();
-            }
-          }
-        } else {
-          stuckCount = 0;
-          lastTime = video.currentTime;
-        }
-      }, 1000);
+      // Safari / certains lecteurs Android savent lire HLS nativement.
+      if (video.canPlayType("application/vnd.apple.mpegurl") || video.canPlayType("application/x-mpegURL")) {
+        video.src = url;
+        video.load();
+        await play();
+        return;
+      }
+      setLoading(false);
+      setError("Ce lecteur ne prend pas en charge le format HLS sur cet appareil.");
     };
 
-    initPlayer();
-
-    const handlePlaying = () => setLoading(false);
-    video.addEventListener("playing", handlePlaying);
+    const onPlaying = () => setLoading(false);
+    const onWaiting = () => setLoading(true);
+    const onError = () => {
+      if (!cancelled && !hls) {
+        setLoading(false);
+        setError("Le flux vidéo est inaccessible ou dans un format non pris en charge.");
+      }
+    };
+    video.addEventListener("playing", onPlaying);
+    video.addEventListener("waiting", onWaiting);
+    video.addEventListener("error", onError);
+    void init().catch((cause) => {
+      if (!cancelled) {
+        setLoading(false);
+        setError(cause instanceof Error ? cause.message : "Erreur d'initialisation du lecteur.");
+      }
+    });
 
     return () => {
       cancelled = true;
-      if (watchdogInterval) clearInterval(watchdogInterval);
-      if (refreshInterval) clearInterval(refreshInterval);
-      video.removeEventListener("playing", handlePlaying);
+      video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("waiting", onWaiting);
+      video.removeEventListener("error", onError);
       hls?.destroy();
       video.pause();
       video.removeAttribute("src");
@@ -134,28 +145,23 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
   }, [url, isHls]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black flex items-center justify-center overflow-hidden w-screen h-screen select-none">
-      <video
-        ref={videoRef}
-        controls
-        autoPlay
-        playsInline
-        // @ts-ignore
-        webkit-playsinline="true"
-        poster={poster}
-        preload="auto"
-        className="w-full h-full object-contain bg-black"
-      />
-
+    <div className="fixed inset-0 z-50 flex h-screen w-screen items-center justify-center overflow-hidden bg-black select-none">
+      <video ref={videoRef} controls autoPlay playsInline poster={poster} preload="auto" className="h-full w-full bg-black object-contain" />
       {loading && !error && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/80 gap-3">
-          <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
-          <p className="text-sm font-semibold text-zinc-300 animate-pulse">Pré-buffering et chargement du flux (2 min)…</p>
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/65">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent" />
+          <p className="text-sm font-semibold text-zinc-200">Connexion au flux TV…</p>
         </div>
       )}
+      {needsSoundTap && !error && (
+        <button onClick={() => { const v = videoRef.current; if (v) { v.muted = false; v.volume = 1; setNeedsSoundTap(false); void v.play(); } }} className="absolute bottom-20 left-1/2 z-[65] -translate-x-1/2 rounded-xl border border-white/20 bg-zinc-900/95 px-5 py-3 text-sm font-bold text-white shadow-xl">
+          🔊 Activer le son
+        </button>
+      )}
       {error && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/95 p-6 text-center gap-2">
-          <p className="text-base font-bold text-red-400">⚠️ {error}</p>
+        <div className="absolute inset-0 z-[66] flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-center">
+          <p className="max-w-xl text-base font-bold text-red-300">⚠️ {error}</p>
+          <button onClick={() => window.location.reload()} className="rounded-xl bg-brand-600 px-5 py-3 text-sm font-bold text-white">Réessayer</button>
         </div>
       )}
     </div>

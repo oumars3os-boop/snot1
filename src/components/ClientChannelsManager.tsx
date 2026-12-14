@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useState, useRef } from "react";
 import Link from "next/link";
 import { formatPhone } from "@/lib/phone";
-import VideoPlayer from "./VideoPlayer";
 import { normalizeChannelList } from "@/lib/channel-response";
 
 type ChannelRow = ReturnType<typeof normalizeChannelList>[number];
@@ -386,7 +385,13 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
       {modalUrl && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 p-4">
           <div className="relative w-full max-w-4xl aspect-video bg-black rounded-2xl overflow-hidden border border-zinc-800 shadow-2xl">
-            <VideoPlayer url={modalUrl} hls />
+            <video
+              src={modalUrl}
+              autoPlay
+              controls
+              playsInline
+              className="w-full h-full object-contain"
+            />
             <button
               onClick={() => setModalUrl(null)}
               className="absolute top-4 right-4 rounded-full bg-zinc-900/80 border border-zinc-700 px-4 py-2 text-sm font-bold text-white hover:bg-zinc-800"

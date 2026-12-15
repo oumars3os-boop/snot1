@@ -34,7 +34,7 @@ public class MainActivity extends BridgeActivity {
     private static final int REQUEST_HOME_ROLE = 401;
     private static final String LAUNCHER_PREFS = "snot_launcher_preferences";
     private static final String HOME_SETUP_PROMPTED = "home_setup_prompted";
-    private VlcPlayerManager vlcPlayerManager;
+    private ExoPlayerManager exoPlayerManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean backPressInProgress;
     private ConnectivityManager connectivityManager;
@@ -55,7 +55,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
 
         configureWebViewForSession();
-        vlcPlayerManager = new VlcPlayerManager(this);
+        exoPlayerManager = new ExoPlayerManager(this);
         connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
         updateNetworkAvailability(isNetworkAvailable());
         registerNetworkCallback();
@@ -87,8 +87,8 @@ public class MainActivity extends BridgeActivity {
             }
             return true;
         }
-        if (vlcPlayerManager != null && vlcPlayerManager.isShowing()) {
-            if (vlcPlayerManager.handleDpadKey(event)) {
+        if (exoPlayerManager != null && exoPlayerManager.isShowing()) {
+            if (exoPlayerManager.handleDpadKey(event)) {
                 return true;
             }
         }
@@ -102,7 +102,7 @@ public class MainActivity extends BridgeActivity {
         backPressInProgress = true;
         mainHandler.postDelayed(() -> backPressInProgress = false, 1000);
 
-        if (vlcPlayerManager != null && vlcPlayerManager.handleBack()) {
+        if (exoPlayerManager != null && exoPlayerManager.handleBack()) {
             return;
         }
         if (getBridge() != null && getBridge().getWebView() != null) {
@@ -156,11 +156,11 @@ public class MainActivity extends BridgeActivity {
         String sessionId,
         Map<String, String> headers,
         Runnable onClose,
-        VlcPlayerManager.ChannelSelectionListener onChannelSelected,
-        VlcPlayerManager.PlaybackErrorListener onPlaybackError
+        ExoPlayerManager.ChannelSelectionListener onChannelSelected,
+        ExoPlayerManager.PlaybackErrorListener onPlaybackError
     ) {
         flushCookies();
-        vlcPlayerManager.play(url, sessionId, headers, () -> {
+        exoPlayerManager.play(url, sessionId, headers, () -> {
             restoreSystemUi();
             onClose.run();
         }, onChannelSelected, onPlaybackError);
@@ -173,25 +173,25 @@ public class MainActivity extends BridgeActivity {
     }
 
     public void updateVlcChannels(org.json.JSONArray channels) throws org.json.JSONException {
-        if (vlcPlayerManager != null) {
-            vlcPlayerManager.setChannels(channels, null);
+        if (exoPlayerManager != null) {
+            exoPlayerManager.setChannels(channels, null);
         }
     }
 
     public void updateVlcCurrentChannel(String currentChannelId) {
-        if (vlcPlayerManager != null) {
-            vlcPlayerManager.setCurrentChannel(currentChannelId);
+        if (exoPlayerManager != null) {
+            exoPlayerManager.setCurrentChannel(currentChannelId);
         }
     }
 
     public void updateVlcPlaybackStatus(String status) {
-        if (vlcPlayerManager != null) {
-            vlcPlayerManager.setPlaybackStatus(status);
+        if (exoPlayerManager != null) {
+            exoPlayerManager.setPlaybackStatus(status);
         }
     }
 
     public boolean boostVlcPlayback() {
-        return vlcPlayerManager != null && vlcPlayerManager.boostPlayback();
+        return exoPlayerManager != null && exoPlayerManager.boostPlayback();
     }
 
     private void configureWebViewForSession() {
@@ -209,11 +209,11 @@ public class MainActivity extends BridgeActivity {
     }
 
     public void closeVlc(String sessionId) {
-        if (vlcPlayerManager != null) {
+        if (exoPlayerManager != null) {
             if (sessionId == null) {
-                vlcPlayerManager.stop();
+                exoPlayerManager.stop();
             } else {
-                vlcPlayerManager.stop(sessionId);
+                exoPlayerManager.stop(sessionId);
             }
         }
     }
@@ -224,8 +224,8 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void cleanupAndExit() {
-        if (vlcPlayerManager != null && vlcPlayerManager.isShowing()) {
-            vlcPlayerManager.stop();
+        if (exoPlayerManager != null && exoPlayerManager.isShowing()) {
+            exoPlayerManager.stop();
         }
         // Comme application d'accueil, on ne quitte jamais l'écran d'accueil avec Retour.
         if (isDefaultHome()) {
@@ -279,8 +279,8 @@ public class MainActivity extends BridgeActivity {
 
     // Retour maintenu 30 s : l'application rend la main à l'autre launcher.
     private void releaseLauncher() {
-        if (vlcPlayerManager != null && vlcPlayerManager.isShowing()) {
-            vlcPlayerManager.stop();
+        if (exoPlayerManager != null && exoPlayerManager.isShowing()) {
+            exoPlayerManager.stop();
         }
         DevicePolicyManager policy = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
         if (policy != null && policy.isDeviceOwnerApp(getPackageName())) {
@@ -318,8 +318,8 @@ public class MainActivity extends BridgeActivity {
             }
             networkCallbackRegistered = false;
         }
-        if (vlcPlayerManager != null) {
-            vlcPlayerManager.release();
+        if (exoPlayerManager != null) {
+            exoPlayerManager.release();
         }
         super.onDestroy();
     }
@@ -474,10 +474,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void updateNetworkAvailability(boolean available) {
-        if (vlcPlayerManager != null) {
+        if (exoPlayerManager != null) {
             runOnUiThread(() -> {
-                if (vlcPlayerManager != null) {
-                    vlcPlayerManager.onNetworkAvailabilityChanged(available);
+                if (exoPlayerManager != null) {
+                    exoPlayerManager.onNetworkAvailabilityChanged(available);
                 }
             });
         }

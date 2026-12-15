@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getUserByPhone, getUserByMac, q, ensureDb } from "@/lib/db";
+import { getUserByPhone, getUserByMac, replaceAppToken } from "@/lib/db";
 import { verifyPassword, signSessionToken, setSessionCookie, sessionCookieOptions, isHttps } from "@/lib/auth";
 import { openSession } from "@/lib/session";
 import { normalizePhone } from "@/lib/phone";
@@ -56,18 +56,18 @@ export async function POST(req: NextRequest) {
     const jti = await openSession(user.id, parseDevice(req.headers.get("user-agent")), req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? null);
     const sessionToken = await signSessionToken(user, jti);
 
-    await ensureDb();
-    const rawToken = `snot_native_${crypto.randomUUID().replace(/-/g, "")}`;
-    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
-    const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-    await q(`INSERT INTO app_tokens (user_id, device_id, device_name, token_hash, expires_at) VALUES (?, ?, ?, ?, ?)`, [user.id, "universal-client", "Universal Device", tokenHash, expiresAt]);
-
+    // Formulaire HTML : le jeton natif ne serait jamais transmis, donc on n'en crée pas.
     if (isFormSubmission) {
       const target = user.role === "admin" ? "/playlists" : "/live";
       const response = redirectRelative(target);
       response.cookies.set(COOKIE_NAME, sessionToken, sessionCookieOptions(isHttps(req)));
       return response;
     }
+
+    const rawToken = `snot_native_${crypto.randomUUID().replace(/-/g, "")}`;
+    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+    const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
+    await replaceAppToken(tokenHash, user.id, "universal-client", "Universal Device", expiresAt);
 
     await setSessionCookie(sessionToken, isHttps(req));
     return NextResponse.json({ ok: true, role: user.role, token: rawToken });

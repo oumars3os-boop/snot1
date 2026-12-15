@@ -637,6 +637,26 @@ export async function createClientWebSession(
   }
 }
 
+/** Remplace le jeton actif (un seul par utilisateur) sans toucher aux sessions web. */
+export async function replaceAppToken(
+  tokenHash: string,
+  userId: number,
+  deviceId: string,
+  deviceName: string,
+  expiresAt: string
+): Promise<void> {
+  await ensureDb();
+  await tx([
+    // Verrouille la ligne utilisateur (Postgres) contre deux connexions simultanées.
+    { text: `UPDATE users SET id = id WHERE id = ?`, args: [userId] },
+    { text: `UPDATE app_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, args: [new Date().toISOString(), userId] },
+    {
+      text: `INSERT INTO app_tokens (user_id, device_id, device_name, token_hash, expires_at) VALUES (?, ?, ?, ?, ?)`,
+      args: [userId, deviceId, deviceName, tokenHash, expiresAt],
+    },
+  ]);
+}
+
 export async function issueAppToken(
   tokenHash: string,
   userId: number,
@@ -655,12 +675,12 @@ export async function issueAppToken(
       if (!user.rows[0] || user.rows[0].role !== role || user.rows[0].password_hash !== expectedPasswordHash) {
         throw new Error("Compte modifié ou supprimé.");
       }
+      await client.query(
+        `UPDATE app_tokens SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL`,
+        [new Date().toISOString(), userId]
+      );
       if (role === "client") {
         await client.query(`UPDATE sessions SET revoked = 1 WHERE user_id = $1`, [userId]);
-        await client.query(
-          `UPDATE app_tokens SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL`,
-          [new Date().toISOString(), userId]
-        );
         await client.query(`UPDATE users SET vlc_token = NULL WHERE id = $1`, [userId]);
       }
       await client.query(
@@ -683,12 +703,12 @@ export async function issueAppToken(
     if (!user.rows[0] || user.rows[0].role !== role || user.rows[0].password_hash !== expectedPasswordHash) {
       throw new Error("Compte modifié ou supprimé.");
     }
+    await transaction.execute({
+      sql: `UPDATE app_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+      args: [new Date().toISOString(), userId],
+    });
     if (role === "client") {
       await transaction.execute({ sql: `UPDATE sessions SET revoked = 1 WHERE user_id = ?`, args: [userId] });
-      await transaction.execute({
-        sql: `UPDATE app_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
-        args: [new Date().toISOString(), userId],
-      });
       await transaction.execute({ sql: `UPDATE users SET vlc_token = NULL WHERE id = ?`, args: [userId] });
     }
     await transaction.execute({

@@ -10,6 +10,39 @@ type ChannelPack = { id: number; name: string; channels: string[] };
 type ChannelStatus = "loading" | "online" | "offline";
 const ITEMS_PER_PAGE = 12; // 3 colonnes x 4 lignes (ou 2 sur mobile)
 
+type QuickCategory = "all" | "french" | "sport" | "documentary";
+
+function cleanChannelName(name: string) {
+  return name.replace(/\b(UHD|4K|FHD|HD|SD|HEVC|FRENCH|FR|720P|1080P|2160P)\b/gi, "").replace(/[\[\]()]/g, " ").replace(/\s+/g, " ").trim().toLocaleUpperCase("fr");
+}
+function channelQuality(channel: ChannelRow) {
+  const value = `${channel.name} ${channel.group ?? ""}`.toUpperCase();
+  if (/\b(UHD|4K|2160P)\b/.test(value)) return 4;
+  if (/\b(FHD|1080P)\b/.test(value)) return 3;
+  if (/\b(HD|720P)\b/.test(value)) return 2;
+  return 1;
+}
+function keepBestChannelVariants(rows: ChannelRow[]): ChannelRow[] {
+  const best = new Map<string, ChannelRow>();
+  for (const row of rows) {
+    const key = cleanChannelName(row.name) || row.name.toUpperCase();
+    const previous = best.get(key);
+    if (!previous || channelQuality(row) > channelQuality(previous)) best.set(key, { ...row, allowed: row.allowed || Boolean(previous?.allowed) });
+    else if (row.allowed && !previous.allowed) best.set(key, { ...previous, allowed: true });
+  }
+  return [...best.values()];
+}
+function matchesFrenchChannel(channel: ChannelRow) {
+  const value = `${channel.name} ${channel.group ?? ""}`.toUpperCase();
+  return /\b(FR|FRA|FRANCE|FRENCH|FRANCAIS|FRANÇAIS|TF1|FR2|FRANCE 2|FRANCE 3|M6|CANAL|CNEWS|BFM|RMC|BEIN|EUROSPORT|ARTE|TV5|RTI|AFRICA|AFRIQUE)\b/.test(value);
+}
+function matchesSportChannel(channel: ChannelRow) {
+  return /\b(SPORT|SPORTS|BEIN|RMC SPORT|EUROSPORT|CANAL\+ SPORT|DAZN)\b/i.test(`${channel.name} ${channel.group ?? ""}`);
+}
+function matchesDocumentaryChannel(channel: ChannelRow) {
+  return /\b(DOCUMENTAIRE|DOCUMENTARY|DOCU|DISCOVERY|NATIONAL GEO|NAT GEO|HISTORY|PLANETE|ANIMAL|WILD|SCIENCE|HISTOIRE)\b/i.test(`${channel.name} ${channel.group ?? ""}`);
+}
+
 export default function ClientChannelsManager({ clientId, clientPhone }: { clientId: number; clientPhone: string }) {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [packs, setPacks] = useState<ChannelPack[]>([]);
@@ -19,6 +52,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   const [maxChannels, setMaxChannels] = useState<number>(20000);
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
+  const [quickCategory, setQuickCategory] = useState<QuickCategory>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "online" | "offline">("all");
   const [activeTab, setActiveTab] = useState<"all" | "selected">("all");
   const [currentPage, setCurrentPage] = useState(1);
@@ -93,7 +127,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
         }
         if (!data) throw new Error("Réponse inattendue du serveur (JSON attendu).");
         const packsData = packsRes.ok ? await packsRes.json().catch(() => null) : null;
-        const nextChannels = normalizeChannelList(data);
+        const nextChannels = keepBestChannelVariants(normalizeChannelList(data));
         const nextMax = Number(data.maxChannels);
         if (!cancelled) {
           setChannels(nextChannels);
@@ -134,21 +168,22 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   const visible = useMemo(() => {
     return tabFiltered.filter((c) => {
       const matchGroup = !group || c.group === group;
-      const matchSearch = !search || c.name.toLowerCase().includes(search.toLowerCase());
+      const matchSearch = !search || `${c.name} ${c.group ?? ""}`.toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr"));
+      const matchCategory = quickCategory === "all" ? true : quickCategory === "french" ? matchesFrenchChannel(c) : quickCategory === "sport" ? matchesSportChannel(c) : matchesDocumentaryChannel(c);
       const st = statuses[c.url] || "loading";
       const matchStatus =
         statusFilter === "all" ? true :
         st === "loading" ? true :
         statusFilter === "online" ? st === "online" :
         statusFilter === "offline" ? st === "offline" : true;
-      return matchGroup && matchSearch && matchStatus;
+      return matchGroup && matchSearch && matchStatus && matchCategory;
     });
-  }, [tabFiltered, group, search, statusFilter, statuses]);
+  }, [tabFiltered, group, search, statusFilter, statuses, quickCategory]);
 
   // Réinitialiser la page à 1 lors du changement de filtre ou d'onglet
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, group, statusFilter, activeTab]);
+  }, [search, group, statusFilter, activeTab, quickCategory]);
 
   // Pagination par 12 éléments
   const totalPages = Math.max(1, Math.ceil(visible.length / ITEMS_PER_PAGE));
@@ -315,6 +350,27 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
 
       {/* Filtres & Actions en masse */}
       <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4 shadow-xl">
+        <div className="flex flex-wrap gap-2">
+          {([ ["all", "📺 Toutes les chaînes"], ["french", "🇫🇷 Chaînes françaises"], ["sport", "⚽ Sports"], ["documentary", "🎥 Documentaires"] ] as const).map(([key, label]) => (
+            <button key={key} type="button" onClick={() => { setQuickCategory(key); setGroup(""); }} aria-pressed={quickCategory === key}
+              className={"rounded-lg border px-3 py-2 text-xs font-bold transition " + (quickCategory === key ? "border-brand-500 bg-brand-600/25 text-brand-200" : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:bg-zinc-800")}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {groups.length > 0 && (
+          <div className="flex flex-wrap gap-2 border-t border-zinc-800 pt-3">
+            <span className="w-full text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Groupes du catalogue</span>
+            {groups.map((item) => (
+              <button key={item} type="button" onClick={() => { setGroup(item); setQuickCategory("all"); }}
+                aria-pressed={group === item}
+                className={"rounded-full border px-3 py-1.5 text-xs transition " + (group === item ? "border-brand-500 bg-brand-600/25 text-brand-200" : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:bg-zinc-800")}>
+                {item}
+              </button>
+            ))}
+            {group && <button type="button" onClick={() => setGroup("")} className="rounded-full px-3 py-1.5 text-xs text-zinc-400 underline">Effacer le groupe</button>}
+          </div>
+        )}
         <div className="flex flex-col gap-2 sm:flex-row">
           <select className={input} value={selectedPackId} onChange={(event) => applyPack(event.target.value)}>
             <option value="">Appliquer un pack enregistré…</option>
@@ -351,6 +407,11 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
             🔄 Tout retester (Page)
           </button>
         </div>
+      </div>
+
+      <div className="flex items-center justify-between text-xs text-zinc-400">
+        <span>{visible.length} chaîne(s) trouvée(s) — sélectionnez les carreaux souhaités.</span>
+        <span className="text-emerald-300">Aperçus vidéo automatiques, sans son</span>
       </div>
 
       {/* Grille paginée : exactement 12 carreaux visibles */}
@@ -611,6 +672,7 @@ function ChannelPreviewTile({
           muted
           autoPlay
           playsInline
+          preload="auto"
           {...({ "webkit-playsinline": "true" } as Record<string, string>)}
           className="w-full h-full object-cover pointer-events-none"
         />

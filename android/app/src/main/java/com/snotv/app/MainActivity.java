@@ -59,8 +59,8 @@ public class MainActivity extends BridgeActivity {
         connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
         updateNetworkAvailability(isNetworkAvailable());
         registerNetworkCallback();
-        // À chaque lancement (icône, démarrage de l'appareil), le mode launcher est réarmé.
-        setLauncherEnabled(true);
+        // Ne jamais réactiver automatiquement HOME : un choix utilisateur de désactivation
+        // doit rester respecté après fermeture/redémarrage. L’alias reste déclaré dans le manifeste.
         configureManagedLauncher();
         requestHomeRoleIfNeeded();
 
@@ -303,7 +303,7 @@ public class MainActivity extends BridgeActivity {
         } catch (RuntimeException error) {
             Log.w(TAG, "Impossible d'ouvrir l'autre launcher.", error);
         }
-        // La prochaine ouverture de l'application repasse par onCreate et réarme le mode launcher.
+        // La désactivation reste persistante ; une réactivation doit être explicitement choisie.
         finishAndRemoveTask();
     }
 

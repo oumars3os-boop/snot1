@@ -317,6 +317,10 @@ public class VlcPlayerManager {
         Media media = new Media(libVLC, Uri.parse(activeUrl));
         try {
             media.addOption(":http-reconnect");
+            // Cache réseau VLC modéré : les flux live ne sont pas des fichiers VOD
+            // et un tampon de 120 s provoquerait un démarrage très tardif et un zapping lent.
+            media.addOption(":network-caching=15000");
+            media.addOption(":live-caching=15000");
             addHttpOption(media, "useragent", "http-user-agent");
             addHttpOption(media, "referer", "http-referrer");
             addHttpOption(media, "cookie", "http-cookie");

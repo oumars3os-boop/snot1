@@ -43,7 +43,7 @@ function matchesDocumentaryChannel(channel: ChannelRow) {
   return /\b(DOCUMENTAIRE|DOCUMENTARY|DOCU|DISCOVERY|NATIONAL GEO|NAT GEO|HISTORY|PLANETE|ANIMAL|WILD|SCIENCE|HISTOIRE)\b/i.test(`${channel.name} ${channel.group ?? ""}`);
 }
 
-export default function ClientChannelsManager({ clientId, clientPhone }: { clientId: number; clientPhone: string }) {
+export default function ClientChannelsManager({ clientId, clientPhone, frenchOnly = false }: { clientId: number; clientPhone: string; frenchOnly?: boolean }) {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [packs, setPacks] = useState<ChannelPack[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -52,7 +52,7 @@ export default function ClientChannelsManager({ clientId, clientPhone }: { clien
   const [maxChannels, setMaxChannels] = useState<number>(20000);
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
-  const [quickCategory, setQuickCategory] = useState<QuickCategory>("all");
+  const [quickCategory, setQuickCategory] = useState<QuickCategory>(frenchOnly ? "french" : "all");
   const [statusFilter, setStatusFilter] = useState<"all" | "online" | "offline">("all");
   const [activeTab, setActiveTab] = useState<"all" | "selected">("all");
   const [currentPage, setCurrentPage] = useState(1);

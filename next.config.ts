@@ -21,12 +21,6 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/api/auth/login",
-        headers: [
-          { key: "Clear-Site-Data", value: "\"cache\"" },
-        ],
-      },
-      {
         source: "/api/auth/logout",
         headers: [
           { key: "Clear-Site-Data", value: "\"cache\"" },

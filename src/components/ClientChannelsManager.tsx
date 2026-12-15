@@ -10,7 +10,7 @@ type ChannelPack = { id: number; name: string; channels: string[] };
 type ChannelStatus = "loading" | "online" | "offline";
 const ITEMS_PER_PAGE = 12; // 3 colonnes x 4 lignes (ou 2 sur mobile)
 
-export default function ClientChannelsManager({ clientId, clientPhone }: { clientId: number; clientPhone: string }) {
+export default function ClientChannelsManager({ clientId, clientPhone, frenchOnly = false }: { clientId: number; clientPhone: string; frenchOnly?: boolean }) {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [packs, setPacks] = useState<ChannelPack[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());

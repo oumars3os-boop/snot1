@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getUserByMac, getUserByPhone, issueAppToken } from "@/lib/db";
 import { verifyPassword, hashPassword } from "@/lib/auth";
 import { createHash } from "crypto";
+import { normalizePhone } from "@/lib/phone";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
     }
 
     let user = await getUserByMac(identifier);
-    if (!user) user = await getUserByPhone(identifier);
+    if (!user) user = await getUserByPhone(normalizePhone(identifier));
 
     if (!user || !(await verifyPassword(password, user.password_hash))) {
       return NextResponse.json({ error: "Identifiants incorrects." }, { status: 401 });

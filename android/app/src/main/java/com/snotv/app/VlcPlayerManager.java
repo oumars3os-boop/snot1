@@ -6,10 +6,13 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.net.LocalServerSocket;
+import android.net.LocalSocket;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 import android.util.LruCache;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -24,26 +27,34 @@ import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-import org.videolan.libvlc.Media;
-import org.videolan.libvlc.LibVLC;
-import org.videolan.libvlc.MediaPlayer;
-import org.videolan.libvlc.util.VLCVideoLayout;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.videolan.libvlc.LibVLC;
+import org.videolan.libvlc.Media;
+import org.videolan.libvlc.MediaPlayer;
+import org.videolan.libvlc.util.VLCVideoLayout;
 
 public class VlcPlayerManager {
+    private static final String TAG_NET = "SnotNetwork";
+    private static final String TAG_BUF = "SnotBuffer";
+    private static final String TAG_VID = "SnotVideo";
+
     public interface ChannelSelectionListener {
         void onChannelSelected(String channelId);
     }
@@ -107,6 +118,7 @@ public class VlcPlayerManager {
             return bitmap.getByteCount();
         }
     };
+
     private LibVLC libVLC;
     private MediaPlayer mediaPlayer;
     private FrameLayout overlay;
@@ -149,17 +161,159 @@ public class VlcPlayerManager {
     private Runnable networkLossTimeout;
     private int networkBufferPercent;
 
+    // --- Dual-Thread Buffer / Local Proxy Engine ---
+    private LocalServerSocket localServerSocket;
+    private Thread proxyServerThread;
+    private Thread bufferDownloadThread;
+    private final AtomicBoolean isDownloading = new AtomicBoolean(false);
+    private final ConcurrentLinkedQueue<byte[]> bufferQueue = new ConcurrentLinkedQueue<>();
+    private long bufferedBytesCount = 0;
+    private static final long MAX_BUFFER_BYTES = 10 * 1024 * 1024; // ~10MB (30-40s ahead buffer cache)
+
     public VlcPlayerManager(Context context) {
         activity = (Activity) context;
         ArrayList<String> options = new ArrayList<>();
-        // Cache court (3 s) : avec 30 s, aucune image n'apparaissait avant le watchdog de 3 s
-        // et la lecture était relancée en boucle. Les images en retard peuvent être ignorées
-        // pour rester fluide sur les box Android modestes.
         options.add("--rtsp-tcp");
-        options.add("--network-caching=3000");
-        options.add("--live-caching=3000");
+        options.add("--network-caching=2000");
+        options.add("--live-caching=2000");
         libVLC = new LibVLC(context, options);
         createMediaPlayer(0);
+        startLocalProxyServer();
+    }
+
+    private void startLocalProxyServer() {
+        try {
+            localServerSocket = new LocalServerSocket("snot_stream_proxy_" + System.currentTimeMillis());
+            String localName = localServerSocket.getLocalSocketAddress().getName();
+            Log.d(TAG_NET, "Proxy local démarré sur socket: " + localName);
+            proxyServerThread = new Thread(() -> {
+                while (!Thread.currentThread().isInterrupted() && localServerSocket != null) {
+                    try {
+                        LocalSocket clientSocket = localServerSocket.accept();
+                        if (clientSocket != null) {
+                            handleProxyClient(clientSocket);
+                        }
+                    } catch (Exception e) {
+                        Log.e(TAG_NET, "Erreur accept socket proxy: " + e.getMessage());
+                        break;
+                    }
+                }
+            }, "SnotProxyServer");
+            proxyServerThread.start();
+        } catch (Exception e) {
+            Log.e(TAG_NET, "Impossible de démarrer le serveur proxy local: " + e.getMessage());
+        }
+    }
+
+    private void handleProxyClient(LocalSocket clientSocket) {
+        new Thread(() -> {
+            Log.d(TAG_VID, "Client VLC connecté au buffer local.");
+            try (OutputStream out = clientSocket.getOutputStream()) {
+                while (!Thread.currentThread().isInterrupted() && isDownloading.get()) {
+                    byte[] chunk = bufferQueue.poll();
+                    if (chunk != null) {
+                        out.write(chunk);
+                        out.flush();
+                        bufferedBytesCount = Math.max(0, bufferedBytesCount - chunk.length);
+                    } else {
+                        try {
+                            Thread.sleep(15);
+                        } catch (InterruptedException ie) {
+                            break;
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG_VID, "Client VLC déconnecté du buffer: " + e.getMessage());
+            } finally {
+                try {
+                    clientSocket.close();
+                } catch (IOException ignored) {}
+            }
+        }, "SnotProxyClientHandler").start();
+    }
+
+    private void startBufferDownloader(String urlStr, Map<String, String> headers) {
+        stopBufferDownloader();
+        isDownloading.set(true);
+        bufferQueue.clear();
+        bufferedBytesCount = 0;
+
+        bufferDownloadThread = new Thread(() -> {
+            int attempt = 0;
+            while (isDownloading.get() && !Thread.currentThread().isInterrupted()) {
+                HttpURLConnection connection = null;
+                try {
+                    attempt++;
+                    Log.d(TAG_NET, "[SnotNetwork] Connexion au flux (tentative " + attempt + "): " + urlStr);
+                    URL url = new URL(urlStr);
+                    connection = (HttpURLConnection) url.openConnection();
+                    connection.setConnectTimeout(10000); // 10s timeout propre
+                    connection.setReadTimeout(15000);    // 15s timeout de lecture
+                    connection.setInstanceFollowRedirects(true);
+                    for (Map.Entry<String, String> entry : headers.entrySet()) {
+                        connection.setRequestProperty(entry.getKey(), entry.getValue());
+                    }
+                    connection.connect();
+
+                    int responseCode = connection.getResponseCode();
+                    Log.d(TAG_NET, "[SnotNetwork] Code HTTP reçu: " + responseCode);
+
+                    if (responseCode == 401 || responseCode == 403 || responseCode == 410) {
+                        Log.e(TAG_NET, "[SnotNetwork] Lien IPTV expiré ou rejeté (HTTP " + responseCode + "). Déclenchement du fallback.");
+                        mainHandler.post(this::reportPlaybackFailure);
+                        break;
+                    }
+
+                    if (responseCode < 200 || responseCode >= 300) {
+                        throw new IOException("Erreur serveur HTTP " + responseCode);
+                    }
+
+                    attempt = 0;
+                    try (InputStream in = connection.getInputStream()) {
+                        byte[] buffer = new byte[32768];
+                        int read;
+                        while (isDownloading.get() && (read = in.read(buffer)) != -1) {
+                            byte[] chunk = new byte[read];
+                            System.arraycopy(buffer, 0, chunk, 0, read);
+                            bufferQueue.add(chunk);
+                            bufferedBytesCount += read;
+
+                            while (bufferedBytesCount > MAX_BUFFER_BYTES && isDownloading.get()) {
+                                byte[] dropped = bufferQueue.poll();
+                                if (dropped != null) {
+                                    bufferedBytesCount -= dropped.length;
+                                }
+                            }
+                            Log.d(TAG_BUF, "[SnotBuffer] Buffer en avance — paquets en attente: " + bufferQueue.size() + ", taille: " + (bufferedBytesCount / 1024) + " Ko");
+                        }
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG_NET, "[SnotNetwork] Interruption réseau / timeout: " + e.getMessage() + ". Reconnexion automatique dans 2s...");
+                    try {
+                        Thread.sleep(2000);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                } finally {
+                    if (connection != null) {
+                        connection.disconnect();
+                    }
+                }
+            }
+        }, "SnotBufferDownloader");
+        bufferDownloadThread.start();
+    }
+
+    private void stopBufferDownloader() {
+        isDownloading.set(false);
+        if (bufferDownloadThread != null) {
+            bufferDownloadThread.interrupt();
+            bufferDownloadThread = null;
+        }
+        bufferQueue.clear();
+        bufferedBytesCount = 0;
     }
 
     private void createMediaPlayer(int generation) {
@@ -288,6 +442,7 @@ public class VlcPlayerManager {
         try {
             mediaPlayer.attachViews(videoLayout, null, false, false);
             if (networkAvailable) {
+                startBufferDownloader(activeUrl, activeHeaders);
                 startPlaybackAttempt(playbackGeneration);
             } else {
                 updateBufferOverlay();
@@ -301,7 +456,7 @@ public class VlcPlayerManager {
     }
 
     private void startPlaybackAttempt(int generation) {
-        if (generation != playbackGeneration || mediaPlayer == null || activeUrl == null) {
+        if (generation != playbackGeneration || mediaPlayer == null || localServerSocket == null) {
             return;
         }
         if (!networkAvailable) {
@@ -314,20 +469,14 @@ public class VlcPlayerManager {
         lastPlaybackProgressAt = SystemClock.elapsedRealtime();
         playbackEventAttempt++;
         setPlaybackEventListener(generation, playbackEventAttempt);
-        Media media = new Media(libVLC, Uri.parse(activeUrl));
+
+        String proxyStreamUrl = "local-socket:" + localServerSocket.getLocalSocketAddress().getName();
+        Log.d(TAG_VID, "[SnotVideo] Lancement de la lecture VLC depuis le buffer local: " + proxyStreamUrl);
+
+        Media media = new Media(libVLC, Uri.parse(proxyStreamUrl));
         try {
-            media.addOption(":http-reconnect");
-            // Cache réseau VLC modéré : les flux live ne sont pas des fichiers VOD
-            // et un tampon de 120 s provoquerait un démarrage très tardif et un zapping lent.
-            media.addOption(":network-caching=15000");
-            media.addOption(":live-caching=15000");
-            addHttpOption(media, "useragent", "http-user-agent");
-            addHttpOption(media, "referer", "http-referrer");
-            addHttpOption(media, "cookie", "http-cookie");
-            String authorization = activeHeaders.get("authorization");
-            if (authorization != null && !authorization.isEmpty()) {
-                media.addOption(":http-header=Authorization: " + sanitizeHeaderValue(authorization));
-            }
+            media.addOption(":network-caching=500");
+            media.addOption(":live-caching=500");
             mediaPlayer.setMedia(media);
             mediaPlayer.play();
             playbackWatchdog = () -> {
@@ -360,6 +509,7 @@ public class VlcPlayerManager {
             playbackFailureReported = false;
             cancelPlaybackWatchdog();
             playbackRetryPending = false;
+            Log.d(TAG_VID, "[SnotVideo] Sortie vidéo active (Vout OK). Flux en cours de lecture.");
         } else if (eventType == MediaPlayer.Event.TimeChanged && playbackTimeMs >= 0) {
             if (playbackTimeMs != lastPlaybackTimeMs) {
                 lastPlaybackTimeMs = playbackTimeMs;
@@ -372,6 +522,7 @@ public class VlcPlayerManager {
                 }
             }
         } else if (eventType == MediaPlayer.Event.EncounteredError) {
+            Log.e(TAG_VID, "[SnotVideo] Erreur de lecture rencontrée par VLC.");
             if (hasVideoOutput) {
                 schedulePlaybackStallGrace(playbackGeneration);
             } else {
@@ -418,6 +569,7 @@ public class VlcPlayerManager {
             mediaPlayer.detachViews();
             createMediaPlayer(generation);
             mediaPlayer.attachViews(videoLayout, null, false, false);
+            startBufferDownloader(activeUrl, activeHeaders);
             startPlaybackAttempt(generation);
         } catch (RuntimeException error) {
             playbackRetryPending = false;
@@ -499,65 +651,23 @@ public class VlcPlayerManager {
         }
     }
 
-    public void onNetworkAvailabilityChanged(boolean available) {
-        if (networkAvailable == available) {
+    private void schedulePlaybackStallGrace(int generation) {
+        if (networkStallDetected || !networkAvailable) {
             return;
         }
-        networkAvailable = available;
-        if (!available) {
-            networkStallDetected = true;
-            updateBufferOverlay();
-            cancelPlaybackWatchdog();
-            cancelPlaybackHealthCheck();
-            if (playbackRetryTask != null) {
-                mainHandler.removeCallbacks(playbackRetryTask);
-                playbackRetryTask = null;
-            }
-            playbackRetryPending = false;
-            if (overlay != null && activeSessionId != null) {
-                scheduleNetworkLossTimeout(playbackGeneration);
-            }
-            return;
-        }
-        cancelNetworkLossTimeout();
-        networkStallDetected = false;
-        playbackFailureReported = false;
-        if (overlay != null && activeSessionId != null) {
-            playbackAttempt = 0;
-            playbackFailureReported = false;
-            playbackRetryPending = true;
-            playbackRetryTask = () -> {
-                playbackRetryTask = null;
-                restartPlaybackPipeline(playbackGeneration);
-            };
-            mainHandler.postDelayed(playbackRetryTask, 350);
-        }
+        networkStallDetected = true;
         updateBufferOverlay();
+        scheduleNetworkLossTimeout(generation);
     }
 
     private void scheduleNetworkLossTimeout(int generation) {
         cancelNetworkLossTimeout();
         networkLossTimeout = () -> {
             networkLossTimeout = null;
-            if (generation == playbackGeneration && overlay != null && !networkAvailable) {
-                showTransientMessage(
-                    "Coupure réseau depuis 30 secondes. Le lecteur reste en attente de reconnexion.",
-                    30000
-                );
+            if (generation != playbackGeneration || overlay == null || activeSessionId == null) {
+                return;
             }
-        };
-        mainHandler.postDelayed(networkLossTimeout, 30000);
-    }
-
-    private void schedulePlaybackStallGrace(int generation) {
-        if (generation != playbackGeneration || overlay == null || networkLossTimeout != null) {
-            return;
-        }
-        networkStallDetected = true;
-        updateBufferOverlay();
-        networkLossTimeout = () -> {
-            networkLossTimeout = null;
-            if (generation == playbackGeneration && overlay != null && networkStallDetected) {
+            if (!hasVideoOutput || networkStallDetected) {
                 reportPlaybackFailure();
             }
         };
@@ -571,31 +681,37 @@ public class VlcPlayerManager {
         }
     }
 
-    private void reportPlaybackFailure() {
-        if (playbackFailureReported || playbackErrorListener == null || activeSessionId == null) {
-            return;
+    public void onNetworkAvailabilityChanged(boolean available) {
+        networkAvailable = available;
+        if (overlay != null && activeSessionId != null) {
+            activity.runOnUiThread(() -> {
+                if (available) {
+                    showTransientMessage("Réseau rétabli — reprise du flux", 2500);
+                    if (playbackFailureReported || networkStallDetected) {
+                        playbackGeneration++;
+                        cancelPlaybackTasks();
+                        int generation = playbackGeneration;
+                        restartPlaybackPipeline(generation);
+                    } else if (mediaPlayer != null && !mediaPlayer.isPlaying()) {
+                        mediaPlayer.play();
+                    }
+                } else {
+                    showTransientMessage("Réseau coupé — mise en attente...", 3000);
+                    updateBufferOverlay();
+                    scheduleNetworkLossTimeout(playbackGeneration);
+                }
+            });
         }
-        playbackFailureReported = true;
-        nextRecoveryAttemptAt = SystemClock.elapsedRealtime() + 30000;
-        playbackErrorListener.onPlaybackError(
-            activeSessionId,
-            "La lecture VLC n’a pas pu démarrer l’image vidéo. Vérifiez le flux et la session."
-        );
     }
 
     private void stopMediaPlayer() {
+        stopBufferDownloader();
         if (mediaPlayer != null) {
             try {
                 mediaPlayer.stop();
+                mediaPlayer.setMedia(null);
             } catch (RuntimeException ignored) {
             }
-        }
-    }
-
-    private void cancelPlaybackWatchdog() {
-        if (playbackWatchdog != null) {
-            mainHandler.removeCallbacks(playbackWatchdog);
-            playbackWatchdog = null;
         }
     }
 
@@ -607,138 +723,131 @@ public class VlcPlayerManager {
             mainHandler.removeCallbacks(playbackRetryTask);
             playbackRetryTask = null;
         }
-        playbackRetryPending = false;
-        if (numberInputCommit != null) {
-            mainHandler.removeCallbacks(numberInputCommit);
-            numberInputCommit = null;
-        }
-        if (overlayTimeout != null) {
-            mainHandler.removeCallbacks(overlayTimeout);
-            overlayTimeout = null;
-        }
-        numberBuffer = "";
     }
 
-    private void addHttpOption(Media media, String header, String option) {
-        String value = activeHeaders.get(header);
-        if (value != null && !value.isEmpty()) {
-            media.addOption(":" + option + "=" + sanitizeHeaderValue(value));
+    private void cancelPlaybackWatchdog() {
+        if (playbackWatchdog != null) {
+            mainHandler.removeCallbacks(playbackWatchdog);
+            playbackWatchdog = null;
         }
     }
 
-    private String sanitizeHeaderValue(String value) {
-        return value.replace("\r", "").replace("\n", "");
+    private void reportPlaybackFailure() {
+        if (playbackFailureReported || activeSessionId == null) {
+            return;
+        }
+        playbackFailureReported = true;
+        stopBufferDownloader();
+        String sessionId = activeSessionId;
+        PlaybackErrorListener listener = playbackErrorListener;
+        activity.runOnUiThread(() -> {
+            stop(false);
+            if (listener != null) {
+                listener.onPlaybackError(sessionId, "Échec de lecture ou lien IPTV expiré.");
+            }
+        });
     }
 
-    public void setChannels(JSONArray jsonChannels, String selectedId) throws JSONException {
-        channels.clear();
-        for (int i = 0; i < jsonChannels.length(); i++) {
-            JSONObject item = jsonChannels.getJSONObject(i);
-            String id = item.optString("id");
-            String name = item.optString("name");
-            if (!id.isEmpty() && !name.isEmpty()) {
-                channels.add(new Channel(
-                    id,
-                    name,
-                    item.optString("group"),
-                    item.optString("logo")
-                ));
+    public void stop() {
+        stop(true);
+    }
+
+    public void stop(boolean notifyClose) {
+        cancelPlaybackTasks();
+        stopBufferDownloader();
+        playbackGeneration++;
+        activeSessionId = null;
+        activeUrl = null;
+        hasVideoOutput = false;
+        networkStallDetected = false;
+        networkBufferPercent = 0;
+        if (mediaPlayer != null) {
+            try {
+                mediaPlayer.stop();
+                mediaPlayer.setMedia(null);
+                mediaPlayer.detachViews();
+            } catch (RuntimeException ignored) {
             }
         }
-        if (selectedId != null) {
-            currentChannelId = selectedId;
+        if (overlay != null) {
+            FrameLayout root = activity.findViewById(android.R.id.content);
+            root.removeView(overlay);
+            overlay = null;
+            videoLayout = null;
+            statusOverlay = null;
+            bufferOverlay = null;
         }
-        updateSelectedIndex();
-        updateVisibleStatus();
-        if (channelAdapter != null) {
-            channelAdapter.notifyDataSetChanged();
-            positionSelectedChannel();
+        if (webView != null) {
+            webView.setVisibility(View.VISIBLE);
+            webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            webView.requestFocus();
+            webView = null;
         }
+        if (notifyClose && onClose != null) {
+            Runnable r = onClose;
+            onClose = null;
+            r.run();
+        }
+    }
+
+    public void stop(String sessionId) {
+        if (sessionId == null || sessionId.equals(activeSessionId)) {
+            stop(true);
+        }
+    }
+
+    // --- Channel Drawer & Zapping methods ---
+    public boolean isShowing() {
+        return overlay != null;
+    }
+
+    public boolean handleBack() {
+        if (drawer != null) {
+            closeChannelDrawer();
+            return true;
+        }
+        if (overlay != null) {
+            stop();
+            return true;
+        }
+        return false;
+    }
+
+    public void setChannels(JSONArray jsonChannels, ChannelSelectionListener selectionListener) {
+        channels.clear();
+        try {
+            for (int i = 0; i < jsonChannels.length(); i++) {
+                JSONObject obj = jsonChannels.getJSONObject(i);
+                channels.add(new Channel(
+                    obj.optString("id", String.valueOf(i)),
+                    obj.optString("name", "Chaîne " + (i + 1)),
+                    obj.optString("group", null),
+                    obj.optString("logo", null)
+                ));
+            }
+        } catch (JSONException ignored) {}
+        channelSelectionListener = selectionListener;
     }
 
     public void setCurrentChannel(String channelId) {
         currentChannelId = channelId;
-        updateSelectedIndex();
-        updateVisibleStatus();
-        if (channelAdapter != null) {
-            channelAdapter.notifyDataSetChanged();
-            positionSelectedChannel();
-        }
     }
 
     public void setPlaybackStatus(String status) {
-        playbackStatus = status == null ? "" : status.trim();
-        updateVisibleStatus();
+        playbackStatus = status == null ? "" : status;
     }
 
-    private String digitForKeyCode(int keyCode) {
-        if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) {
-            return String.valueOf(keyCode - KeyEvent.KEYCODE_0);
-        }
-        if (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9) {
-            return String.valueOf(keyCode - KeyEvent.KEYCODE_NUMPAD_0);
-        }
-        return null;
-    }
-
-    private void appendChannelDigit(String digit) {
-        if (numberBuffer.length() >= 6) {
-            numberBuffer = "";
-            if (numberInputCommit != null) {
-                mainHandler.removeCallbacks(numberInputCommit);
-                numberInputCommit = null;
-            }
-            showTransientMessage("Numéro de chaîne trop long", 3000);
-            return;
-        }
-        numberBuffer += digit;
-        showTransientMessage("Saisie chaîne #" + numberBuffer, 1800);
-        if (numberInputCommit != null) {
-            mainHandler.removeCallbacks(numberInputCommit);
-        }
-        numberInputCommit = () -> {
-            numberInputCommit = null;
-            String entered = numberBuffer;
-            numberBuffer = "";
-            try {
-                int channelNumber = Integer.parseInt(entered);
-                if (channelNumber < 1 || channelNumber > channels.size()) {
-                    showTransientMessage("Chaîne #" + channelNumber + " introuvable", 3000);
-                    return;
-                }
-                selectChannel(channelNumber - 1);
-            } catch (NumberFormatException error) {
-                showTransientMessage("Numéro de chaîne invalide", 3000);
-            }
-        };
-        mainHandler.postDelayed(numberInputCommit, 700);
-    }
-
-    private void showPlaybackStatus() {
-        String channelLine = "";
-        if (selectedChannelIndex >= 0 && selectedChannelIndex < channels.size()) {
-            Channel channel = channels.get(selectedChannelIndex);
-            channelLine = "Chaîne " + (selectedChannelIndex + 1) + " · " + channel.name;
-        }
-        String message = playbackStatus;
-        if (!channelLine.isEmpty()) {
-            message = message.isEmpty() ? channelLine : channelLine + "\n" + message;
-        }
-        showTransientMessage(message, 30000);
-    }
-
-    private void updateVisibleStatus() {
-        if (statusOverlay != null && statusOverlay.getVisibility() == View.VISIBLE && numberBuffer.isEmpty()) {
-            showPlaybackStatus();
-        }
+    public void onNetworkAvailabilityChangedNetwork(boolean available) {
+        networkAvailable = available;
     }
 
     private void showTransientMessage(String message, long durationMs) {
-        if (statusOverlay == null || overlay == null) {
+        if (statusOverlay == null) {
             return;
         }
         statusOverlay.setText(message);
         statusOverlay.setVisibility(View.VISIBLE);
+        statusOverlay.bringToFront();
         if (overlayTimeout != null) {
             mainHandler.removeCallbacks(overlayTimeout);
         }
@@ -746,31 +855,20 @@ public class VlcPlayerManager {
             if (statusOverlay != null) {
                 statusOverlay.setVisibility(View.GONE);
             }
-            overlayTimeout = null;
         };
         mainHandler.postDelayed(overlayTimeout, durationMs);
     }
 
-    public boolean isShowing() {
-        return overlay != null;
+    private int dp(int v) {
+        return Math.round(v * activity.getResources().getDisplayMetrics().density);
     }
 
-    public boolean isChannelDrawerOpen() {
-        return drawer != null;
+    private String sanitizeHeaderValue(String val) {
+        if (val == null) return "";
+        return val.replace("\r", "").replace("\n", "").trim();
     }
 
-    public boolean handleBack() {
-        if (overlay != null) {
-            stop();
-            return true;
-        }
-        if (drawer != null) {
-            closeChannelDrawer();
-            return true;
-        }
-        return false;
-    }
-
+    // --- Channel Drawer Implementation ---
     public boolean handleDpadKey(KeyEvent event) {
         int keyCode = event.getKeyCode();
         int action = event.getAction();
@@ -794,13 +892,13 @@ public class VlcPlayerManager {
         }
         if (drawer != null) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                consumedDpadKeys.add(keyCode);
-                moveDrawerSelection(keyCode == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
-                return true;
+                return false;
             }
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
                 consumedDpadKeys.add(keyCode);
-                selectChannel(selectedChannelIndex);
+                int pos = channelList != null ? channelList.getSelectedItemPosition() : selectedChannelIndex;
+                if (pos == ListView.INVALID_POSITION) pos = selectedChannelIndex;
+                selectChannel(pos);
                 return true;
             }
             return false;
@@ -810,7 +908,6 @@ public class VlcPlayerManager {
             openChannelDrawer();
             return true;
         }
-        // Zapping rapide sans afficher la liste : gauche = chaîne précédente, droite = suivante.
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             consumedDpadKeys.add(keyCode);
             zapChannel(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
@@ -831,76 +928,73 @@ public class VlcPlayerManager {
         return mediaPlayer;
     }
 
-    public void stop() {
-        stop(true);
+    private void appendChannelDigit(String digit) {
+        numberBuffer += digit;
+        showTransientMessage("Chaîne #" + numberBuffer, 2000);
+        if (numberInputCommit != null) {
+            mainHandler.removeCallbacks(numberInputCommit);
+        }
+        numberInputCommit = () -> {
+            numberInputCommit = null;
+            commitChannelNumber();
+        };
+        mainHandler.postDelayed(numberInputCommit, 1500);
     }
 
-    public void stop(String sessionId) {
-        if (sessionId == null || sessionId.equals(activeSessionId)) {
-            stop(true);
-        }
-    }
-
-    private void stop(boolean notify) {
-        playbackGeneration++;
-        cancelPlaybackTasks();
-        if (mediaPlayer != null) {
-            stopMediaPlayer();
-            mediaPlayer.detachViews();
-        }
-        closeChannelDrawer();
-        if (overlay != null) {
-            FrameLayout root = activity.findViewById(android.R.id.content);
-            if (root != null) {
-                root.removeView(overlay);
+    private void commitChannelNumber() {
+        if (numberBuffer.isEmpty()) return;
+        try {
+            int targetNum = Integer.parseInt(numberBuffer);
+            numberBuffer = "";
+            int targetIdx = targetNum - 1;
+            if (targetIdx >= 0 && targetIdx < channels.size()) {
+                selectChannel(targetIdx);
+            } else {
+                showTransientMessage("Chaîne #" + targetNum + " introuvable", 2000);
             }
-            overlay = null;
+        } catch (NumberFormatException e) {
+            numberBuffer = "";
         }
-        if (webView != null) {
-            webView.setVisibility(View.VISIBLE);
-            webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-            webView.requestFocus();
-            webView = null;
+    }
+
+    private String digitForKeyCode(int keyCode) {
+        if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) {
+            return String.valueOf(keyCode - KeyEvent.KEYCODE_0);
         }
-        activeSessionId = null;
-        activeUrl = null;
-        activeHeaders.clear();
-        videoLayout = null;
-        statusOverlay = null;
-        bufferOverlay = null;
-        bufferStatusText = null;
-        networkBufferBar = null;
-        playbackReadyBar = null;
-        networkBufferPercent = 0;
-        hasVideoOutput = false;
-        channelSelectionListener = null;
-        playbackErrorListener = null;
-        playbackStatus = "";
-        channels.clear();
-        currentChannelId = null;
-        selectedChannelIndex = 0;
-        consumedDpadKeys.clear();
-        Runnable listener = onClose;
-        onClose = null;
-        if (notify && listener != null) {
-            listener.run();
+        if (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9) {
+            return String.valueOf(keyCode - KeyEvent.KEYCODE_NUMPAD_0);
         }
+        return null;
+    }
+
+    private void showPlaybackStatus() {
+        if (channels.isEmpty()) return;
+        updateSelectedIndex();
+        Channel current = null;
+        for (Channel c : channels) {
+            if (c.id.equals(currentChannelId)) {
+                current = c;
+                break;
+            }
+        }
+        String info = (current != null ? current.name : "Canal #" + (selectedChannelIndex + 1)) + (playbackStatus.isEmpty() ? "" : " — " + playbackStatus);
+        showTransientMessage(info, 3500);
     }
 
     private void openChannelDrawer() {
         if (overlay == null || drawer != null) {
             return;
         }
-
         drawer = new FrameLayout(activity);
         drawer.setBackgroundColor(0xD9000000);
         drawer.setElevation(1100f * activity.getResources().getDisplayMetrics().density);
 
         LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(16), dp(18), dp(12), dp(12));
+        content.setPadding(dp(16), dp(16), dp(16), dp(16));
+
         TextView heading = new TextView(activity);
-        heading.setText("CHAÎNES");
+        heading.setText("Sélection des chaînes");
         heading.setTextColor(Color.WHITE);
         heading.setTextSize(18f);
         heading.setPadding(dp(8), dp(4), dp(8), dp(12));
@@ -912,6 +1006,8 @@ public class VlcPlayerManager {
         channelList = new ListView(activity);
         channelList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         channelList.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        channelList.setFocusable(true);
+        channelList.setFocusableInTouchMode(true);
         channelAdapter = new ChannelAdapter();
         channelList.setAdapter(channelAdapter);
         channelList.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
@@ -979,15 +1075,6 @@ public class VlcPlayerManager {
         channelList.requestFocus();
     }
 
-    private void moveDrawerSelection(int delta) {
-        if (channels.isEmpty() || channelList == null) {
-            return;
-        }
-        selectedChannelIndex = Math.max(0, Math.min(channels.size() - 1, selectedChannelIndex + delta));
-        channelAdapter.notifyDataSetChanged();
-        positionSelectedChannel();
-    }
-
     private void positionSelectedChannel() {
         if (channelList == null || channels.isEmpty()) {
             return;
@@ -1012,11 +1099,48 @@ public class VlcPlayerManager {
         drawer = null;
         if (channelList != null) {
             channelList.setAdapter(null);
+            channelList = null;
         }
-        channelList = null;
-        channelAdapter = null;
         if (overlay != null) {
             overlay.requestFocus();
+        }
+    }
+
+    private void selectChannel(int position) {
+        if (position < 0 || position >= channels.size()) {
+            return;
+        }
+        Channel channel = channels.get(position);
+        currentChannelId = channel.id;
+        selectedChannelIndex = position;
+        updateVisibleStatus();
+        closeChannelDrawer();
+        if (channelSelectionListener != null) {
+            channelSelectionListener.onChannelSelected(channel.id);
+        }
+    }
+
+    private void zapChannel(int delta) {
+        if (channels.isEmpty()) {
+            return;
+        }
+        updateSelectedIndex();
+        int next = (selectedChannelIndex + delta + channels.size()) % channels.size();
+        selectChannel(next);
+    }
+
+    private void updateSelectedIndex() {
+        for (int i = 0; i < channels.size(); i++) {
+            if (channels.get(i).id.equals(currentChannelId)) {
+                selectedChannelIndex = i;
+                return;
+            }
+        }
+    }
+
+    private void updateVisibleStatus() {
+        if (channelAdapter != null) {
+            channelAdapter.notifyDataSetChanged();
         }
     }
 
@@ -1092,44 +1216,7 @@ public class VlcPlayerManager {
         }
     }
 
-    private void selectChannel(int position) {
-        if (position < 0 || position >= channels.size()) {
-            return;
-        }
-        Channel channel = channels.get(position);
-        currentChannelId = channel.id;
-        selectedChannelIndex = position;
-        updateVisibleStatus();
-        closeChannelDrawer();
-        if (channelSelectionListener != null) {
-            channelSelectionListener.onChannelSelected(channel.id);
-        }
-    }
-
-    private void zapChannel(int delta) {
-        if (channels.isEmpty()) {
-            return;
-        }
-        updateSelectedIndex();
-        int next = (selectedChannelIndex + delta + channels.size()) % channels.size();
-        selectChannel(next);
-    }
-
-    private void updateSelectedIndex() {
-        for (int i = 0; i < channels.size(); i++) {
-            if (channels.get(i).id.equals(currentChannelId)) {
-                selectedChannelIndex = i;
-                return;
-            }
-        }
-        selectedChannelIndex = Math.max(0, Math.min(selectedChannelIndex, channels.size() - 1));
-    }
-
-    private int dp(int value) {
-        return Math.round(value * activity.getResources().getDisplayMetrics().density);
-    }
-
-    private final class ChannelAdapter extends BaseAdapter {
+    private class ChannelAdapter extends BaseAdapter {
         @Override
         public int getCount() {
             return channels.size();
@@ -1148,113 +1235,101 @@ public class VlcPlayerManager {
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
             ChannelRowHolder holder;
-            if (convertView instanceof LinearLayout && convertView.getTag() instanceof ChannelRowHolder) {
-                holder = (ChannelRowHolder) convertView.getTag();
-            } else {
-                LinearLayout row = new LinearLayout(activity);
+            LinearLayout row;
+            if (convertView == null) {
+                row = new LinearLayout(activity);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(10), dp(10), dp(8), dp(10));
+                row.setPadding(dp(10), dp(8), dp(10), dp(8));
 
-                TextView number = new TextView(activity);
-                number.setTextColor(0xFFB8B8C2);
-                number.setTextSize(13f);
-                number.setGravity(Gravity.CENTER);
-                row.addView(number, new LinearLayout.LayoutParams(dp(42), dp(44)));
+                TextView num = new TextView(activity);
+                num.setTextColor(0xFF9A9AA3);
+                num.setTextSize(13f);
+                num.setLayoutParams(new LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(num);
 
                 FrameLayout logoFrame = new FrameLayout(activity);
-                logoFrame.setBackgroundColor(0xFF17171C);
+                int logoSize = dp(28);
+                logoFrame.setLayoutParams(new LinearLayout.LayoutParams(logoSize, logoSize));
+
                 TextView placeholder = new TextView(activity);
-                placeholder.setTextColor(0xFFB8B8C2);
-                placeholder.setTextSize(12f);
+                placeholder.setTextColor(Color.WHITE);
+                placeholder.setTextSize(10f);
                 placeholder.setGravity(Gravity.CENTER);
-                logoFrame.addView(placeholder, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                ));
-                ImageView logo = new ImageView(activity);
-                logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                logoFrame.addView(logo, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                ));
-                LinearLayout.LayoutParams logoParams = new LinearLayout.LayoutParams(dp(44), dp(44));
-                logoParams.setMargins(dp(4), 0, dp(10), 0);
-                row.addView(logoFrame, logoParams);
+                placeholder.setBackgroundColor(0xFF2C2C33);
+                logoFrame.addView(placeholder, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-                LinearLayout labels = new LinearLayout(activity);
-                labels.setOrientation(LinearLayout.VERTICAL);
-                TextView name = new TextView(activity);
-                name.setTextColor(Color.WHITE);
-                name.setTextSize(15f);
-                name.setMaxLines(1);
-                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                labels.addView(name);
-                TextView group = new TextView(activity);
-                group.setTextColor(0xFFB8B8C2);
-                group.setTextSize(12f);
-                group.setMaxLines(1);
-                group.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                labels.addView(group);
-                row.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                ImageView iv = new ImageView(activity);
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                logoFrame.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                row.addView(logoFrame);
 
-                holder = new ChannelRowHolder(row, number, placeholder, logo, name, group);
+                LinearLayout textLayout = new LinearLayout(activity);
+                textLayout.setOrientation(LinearLayout.VERTICAL);
+                textLayout.setPadding(dp(10), 0, 0, 0);
+                textLayout.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView nameView = new TextView(activity);
+                nameView.setTextColor(Color.WHITE);
+                nameView.setTextSize(14f);
+                textLayout.addView(nameView);
+
+                TextView groupView = new TextView(activity);
+                groupView.setTextColor(0xFF9A9AA3);
+                groupView.setTextSize(11f);
+                textLayout.addView(groupView);
+
+                row.addView(textLayout);
+                holder = new ChannelRowHolder(row, num, placeholder, iv, nameView, groupView);
                 row.setTag(holder);
+            } else {
+                row = (LinearLayout) convertView;
+                holder = (ChannelRowHolder) row.getTag();
             }
 
-            Channel channel = getItem(position);
+            Channel ch = getItem(position);
             holder.number.setText(String.valueOf(position + 1));
-            holder.name.setText(channel.name);
-            holder.group.setText(channel.group);
-            holder.group.setVisibility(channel.group.isEmpty() ? View.GONE : View.VISIBLE);
-            holder.row.setFocusable(true);
-            holder.row.setBackgroundColor(position == selectedChannelIndex ? 0x665B4FE9 : Color.TRANSPARENT);
-            loadChannelLogo(channel, holder);
-            return holder.row;
-        }
-    }
+            holder.name.setText(ch.name);
+            holder.group.setText(ch.group != null ? ch.group : "");
+            holder.placeholder.setText(ch.name.substring(0, Math.min(2, ch.name.length())).toUpperCase());
 
-    private void loadChannelLogo(Channel channel, ChannelRowHolder holder) {
-        String logoUrl = channel.logo;
-        if (logoUrl == null || logoUrl.trim().isEmpty()) {
-            holder.logo.setTag(null);
-            holder.logo.setImageDrawable(null);
-            holder.logo.setVisibility(View.GONE);
-            holder.placeholder.setText(channel.name.substring(0, Math.min(2, channel.name.length())).toUpperCase());
-            holder.placeholder.setVisibility(View.VISIBLE);
-            return;
-        }
+            boolean isSelected = position == selectedChannelIndex || ch.id.equals(currentChannelId);
+            row.setBackgroundColor(isSelected ? 0xFF5B4FE9 : 0x00000000);
 
-        holder.placeholder.setText(channel.name.substring(0, Math.min(2, channel.name.length())).toUpperCase());
-        Bitmap cached = logoCache.get(logoUrl);
-        if (cached != null) {
-            holder.logo.setTag(logoUrl);
-            holder.logo.setImageBitmap(cached);
-            holder.logo.setVisibility(View.VISIBLE);
-            holder.placeholder.setVisibility(View.GONE);
-            return;
-        }
-        if (logoUrl.equals(holder.logo.getTag())) {
-            return;
-        }
-        holder.logo.setTag(logoUrl);
-        holder.logo.setImageDrawable(null);
-        holder.logo.setVisibility(View.GONE);
-        holder.placeholder.setVisibility(View.VISIBLE);
-        logoExecutor.execute(() -> {
-            Bitmap bitmap = downloadLogo(logoUrl);
-            if (bitmap == null) {
-                return;
-            }
-            logoCache.put(logoUrl, bitmap);
-            mainHandler.post(() -> {
-                if (logoUrl.equals(holder.logo.getTag())) {
-                    holder.logo.setImageBitmap(bitmap);
+            String logoUrl = ch.logo;
+            if (logoUrl != null && (logoUrl.startsWith("http://") || logoUrl.startsWith("https://"))) {
+                Bitmap cached = logoCache.get(logoUrl);
+                if (cached != null) {
+                    holder.logo.setImageBitmap(cached);
                     holder.logo.setVisibility(View.VISIBLE);
                     holder.placeholder.setVisibility(View.GONE);
+                } else {
+                    holder.logo.setTag(logoUrl);
+                    holder.logo.setImageDrawable(null);
+                    holder.logo.setVisibility(View.GONE);
+                    holder.placeholder.setVisibility(View.VISIBLE);
+                    logoExecutor.execute(() -> {
+                        Bitmap bitmap = downloadLogo(logoUrl);
+                        if (bitmap == null) {
+                            return;
+                        }
+                        logoCache.put(logoUrl, bitmap);
+                        mainHandler.post(() -> {
+                            if (logoUrl.equals(holder.logo.getTag())) {
+                                holder.logo.setImageBitmap(bitmap);
+                                holder.logo.setVisibility(View.VISIBLE);
+                                holder.placeholder.setVisibility(View.GONE);
+                            }
+                        });
+                    });
                 }
-            });
-        });
+            } else {
+                holder.logo.setImageDrawable(null);
+                holder.logo.setVisibility(View.GONE);
+                holder.placeholder.setVisibility(View.VISIBLE);
+            }
+            return row;
+        }
     }
 
     private Bitmap downloadLogo(String logoUrl) {
@@ -1308,6 +1383,13 @@ public class VlcPlayerManager {
 
     public void release() {
         stop(false);
+        stopBufferDownloader();
+        if (localServerSocket != null) {
+            try {
+                localServerSocket.close();
+            } catch (IOException ignored) {}
+            localServerSocket = null;
+        }
         logoExecutor.shutdownNow();
         if (mediaPlayer != null) {
             mediaPlayer.release();

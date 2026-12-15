@@ -1,8 +1,12 @@
 package com.snotv.app
 
 import android.app.Activity
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import android.webkit.CookieManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -94,6 +98,41 @@ private data class AdminSnapshot(
 )
 
 class AdminProgramsActivity : ComponentActivity() {
+    private val backHandler = Handler(Looper.getMainLooper())
+    private var backHoldTriggered = false
+    private val backHoldRelease = Runnable {
+        backHoldTriggered = true
+        // Retour maintenu 30 s : on rend la main à l'écran principal, qui libère le mode launcher.
+        val release = Intent(this, MainActivity::class.java)
+        release.putExtra(MainActivity.EXTRA_RELEASE_LAUNCHER, true)
+        release.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        startActivity(release)
+        finish()
+    }
+
+    // Le maintien de 30 s sur Retour fonctionne à tout moment, y compris dans cet écran.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                backHoldTriggered = false
+                backHandler.removeCallbacks(backHoldRelease)
+                backHandler.postDelayed(backHoldRelease, 30000L)
+            } else if (event.action == KeyEvent.ACTION_UP) {
+                backHandler.removeCallbacks(backHoldRelease)
+                if (backHoldTriggered) {
+                    backHoldTriggered = false
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onDestroy() {
+        backHandler.removeCallbacks(backHoldRelease)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {

@@ -30,6 +30,9 @@ import java.util.Map;
 public class MainActivity extends BridgeActivity {
 
     private static final String TAG = "SnotMainActivity";
+    public static final String EXTRA_RELEASE_LAUNCHER = "release_launcher";
+    private static final String APP_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
     private static final int REQUEST_HOME_ROLE = 401;
     private VlcPlayerManager vlcPlayerManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -67,6 +70,15 @@ public class MainActivity extends BridgeActivity {
                 handleBackPressed();
             }
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // Demandé par un autre écran de l'application après un appui de 30 s sur Retour.
+        if (intent != null && intent.getBooleanExtra(EXTRA_RELEASE_LAUNCHER, false)) {
+            releaseLauncher();
+        }
     }
 
     @Override
@@ -200,6 +212,8 @@ public class MainActivity extends BridgeActivity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
+        // L'application se présente au site comme Android 15, quel que soit l'Android réel de l'appareil.
+        settings.setUserAgentString(APP_USER_AGENT);
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.flush();

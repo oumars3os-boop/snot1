@@ -4,25 +4,7 @@
     <option name="autoReloadType" value="NONE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="">
-      <change beforePath="$PROJECT_DIR$/android-native-app/app/build.gradle.kts" beforeDir="false" afterPath="$PROJECT_DIR$/android-native-app/app/build.gradle.kts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/android-native-app/app/src/main/java/com/snotv/nativeapp/MainActivity.kt" beforeDir="false" afterPath="$PROJECT_DIR$/android-native-app/app/src/main/java/com/snotv/nativeapp/MainActivity.kt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/android/app/src/main/AndroidManifest.xml" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/AndroidManifest.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/android/app/src/main/java/com/snotv/app/MainActivity.java" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/java/com/snotv/app/MainActivity.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/android/app/src/main/java/com/snotv/app/VlcPlayerManager.java" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/java/com/snotv/app/VlcPlayerManager.java" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/next.config.ts" beforeDir="false" afterPath="$PROJECT_DIR$/next.config.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/app/api/realtime/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/realtime/route.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/app/api/v1/realtime/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/v1/realtime/route.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/app/api/version/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/version/route.ts" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/app/globals.css" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/globals.css" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/AuthForm.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/AuthForm.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/ChannelCard.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ChannelCard.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/ClientChannelsView.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ClientChannelsView.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/RealtimeSubscriber.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/RealtimeSubscriber.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/SessionChecker.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/SessionChecker.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/WatchClient.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/WatchClient.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/lib/catalog.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/catalog.ts" afterDir="false" />
-    </list>
+    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="" />
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />

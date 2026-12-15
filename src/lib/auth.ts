@@ -61,9 +61,7 @@ export function sessionCookieOptions(secure: boolean) {
   return {
     httpOnly: true,
     sameSite: "lax" as const,
-    // Secure uniquement si la requête est réellement en https : forcer Secure en production sur une URL
-    // http fait rejeter le cookie par les anciens WebView (Android 5 à 7) et renvoie à la connexion.
-    secure,
+    secure: secure || process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 60 * 60 * 24 * 7,
   };

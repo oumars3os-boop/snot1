@@ -1,0 +1,20 @@
+SNOT TV — correction du système Android Launcher
+
+Base : archive snot1-main.zip fournie dans la conversation.
+
+Corrections apportées :
+- La demande de choix de l'application d'accueil n'est plus relancée à chaque ouverture de SNOT TV.
+- Sur Android 10 et versions ultérieures, SNOT demande le rôle HOME une seule fois et informe l'utilisateur si le choix est refusé.
+- Sur Android 5.1 à 9, SNOT ouvre les paramètres d'accueil une seule fois ; si cet écran n'existe pas sur la box, il retombe sur les paramètres Android généraux.
+- Les filtres MAIN/LAUNCHER/LEANBACK_LAUNCHER et HOME/DEFAULT sont conservés : l'application reste découvrable par les lanceurs habituels et peut être sélectionnée comme écran d'accueil.
+- Le mode Device Owner/kiosk reste distinct du rôle HOME et n'est activé que si Android confirme que SNOT est Device Owner.
+
+Limites importantes vérifiées dans le projet :
+- minSdkVersion = 22 : Android 5.0 (API 21) n'est pas compatible avec cette version du projet. Android 5.1 (API 22), 6 et 7 sont dans la plage déclarée, sous réserve de compatibilité des composants de la box.
+- Un APK ne peut pas s'imposer comme écran d'accueil par défaut sur une box standard : l'utilisateur doit sélectionner SNOT dans Android, ou l'appareil doit être provisionné en Device Owner par l'administrateur.
+- Le lancement automatique depuis BOOT_COMPLETED peut être bloqué par les restrictions de lancement en arrière-plan de certaines ROM. Quand SNOT est l'application HOME par défaut, Android doit normalement la lancer comme écran d'accueil lui-même.
+- Le code n'a pas été compilé ni testé sur une box physique dans cet environnement. L'archive contient les sources corrigées, pas une APK certifiée.
+
+Fichiers modifiés :
+- android/app/src/main/java/com/snotv/app/MainActivity.java
+- android/app/src/main/AndroidManifest.xml (commentaire explicatif uniquement)

@@ -10,6 +10,7 @@ import android.net.NetworkRequest;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.app.admin.DevicePolicyManager;
@@ -30,10 +31,9 @@ import java.util.Map;
 public class MainActivity extends BridgeActivity {
 
     private static final String TAG = "SnotMainActivity";
-    public static final String EXTRA_RELEASE_LAUNCHER = "release_launcher";
-    private static final String APP_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
     private static final int REQUEST_HOME_ROLE = 401;
+    private static final String LAUNCHER_PREFS = "snot_launcher_preferences";
+    private static final String HOME_SETUP_PROMPTED = "home_setup_prompted";
     private VlcPlayerManager vlcPlayerManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean backPressInProgress;
@@ -70,15 +70,6 @@ public class MainActivity extends BridgeActivity {
                 handleBackPressed();
             }
         });
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        // Demandé par un autre écran de l'application après un appui de 30 s sur Retour.
-        if (intent != null && intent.getBooleanExtra(EXTRA_RELEASE_LAUNCHER, false)) {
-            releaseLauncher();
-        }
     }
 
     @Override
@@ -212,8 +203,6 @@ public class MainActivity extends BridgeActivity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
-        // L'application se présente au site comme Android 15, quel que soit l'Android réel de l'appareil.
-        settings.setUserAgentString(APP_USER_AGENT);
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.flush();
@@ -374,23 +363,31 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void requestHomeRoleIfNeeded() {
-        if (kioskConfigured) {
+        if (kioskConfigured || isDefaultHome()) {
             return;
         }
+
+        // Ne pas rouvrir les paramètres ou la demande de rôle à chaque démarrage.
+        // L'utilisateur peut toujours choisir SNOT manuellement dans les paramètres Android.
+        SharedPreferences prefs = getSharedPreferences(LAUNCHER_PREFS, MODE_PRIVATE);
+        if (prefs.getBoolean(HOME_SETUP_PROMPTED, false)) {
+            return;
+        }
+        prefs.edit().putBoolean(HOME_SETUP_PROMPTED, true).apply();
+
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            RoleManager roleManager = getSystemService(RoleManager.class);
-            if (roleManager != null && roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
-                return;
-            }
-            if (roleManager == null || !roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
-                openHomeSettings();
-                return;
-            }
             try {
-                startActivityForResult(
-                    roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME),
-                    REQUEST_HOME_ROLE
-                );
+                RoleManager roleManager = getSystemService(RoleManager.class);
+                if (roleManager == null || !roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                    openHomeSettings();
+                    return;
+                }
+                if (!roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
+                    startActivityForResult(
+                        roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME),
+                        REQUEST_HOME_ROLE
+                    );
+                }
             } catch (RuntimeException error) {
                 Log.e(TAG, "Impossible de demander le rôle launcher HOME.", error);
                 openHomeSettings();
@@ -405,38 +402,31 @@ public class MainActivity extends BridgeActivity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_HOME_ROLE && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             RoleManager roleManager = getSystemService(RoleManager.class);
-            if (roleManager != null && !roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
-                Toast.makeText(this, "Sélectionnez SNOT comme application d'accueil dans les paramètres.", Toast.LENGTH_LONG).show();
-                openHomeSettings();
-                requestOverlayPermissionIfNeeded();
+            if (roleManager == null || !roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
+                Toast.makeText(this,
+                    "SNOT TV n'est pas encore l'application d'accueil. Vous pourrez la choisir dans les paramètres Android.",
+                    Toast.LENGTH_LONG).show();
             }
         }
     }
 
-    // Sur Android 10+, le lancement automatique au démarrage exige soit d'être l'application
-    // d'accueil, soit l'autorisation « Afficher par-dessus d'autres applications ».
-    private void requestOverlayPermissionIfNeeded() {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M
-            || Settings.canDrawOverlays(this)) {
-            return;
-        }
-        try {
-            startActivity(new Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                android.net.Uri.parse("package:" + getPackageName())
-            ));
-        } catch (RuntimeException error) {
-            Log.w(TAG, "Autorisation d'affichage par-dessus les autres applications indisponible.", error);
-        }
-    }
-
     private void openHomeSettings() {
-        Intent intent = new Intent(Settings.ACTION_HOME_SETTINGS);
         try {
-            startActivity(intent);
+            Intent intent = new Intent(Settings.ACTION_HOME_SETTINGS);
+            if (intent.resolveActivity(getPackageManager()) != null) {
+                startActivity(intent);
+                return;
+            }
         } catch (RuntimeException error) {
-            Log.w(TAG, "Les paramètres d'application d'accueil ne sont pas accessibles.", error);
-            Toast.makeText(this, "Définissez SNOT comme application d'accueil dans les paramètres Android.", Toast.LENGTH_LONG).show();
+            Log.w(TAG, "Écran des applications d'accueil indisponible.", error);
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Impossible d'ouvrir les paramètres Android.", error);
+            Toast.makeText(this,
+                "Ouvrez Paramètres Android > Applications par défaut > Application d'accueil, puis choisissez SNOT TV.",
+                Toast.LENGTH_LONG).show();
         }
     }
 

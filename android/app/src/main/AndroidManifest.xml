@@ -75,8 +75,8 @@
 
         </activity>
 
-        <!-- Rôle « application d'accueil ». Désactivé par un appui de 30 s sur Retour,
-             réactivé au prochain lancement de l'application. -->
+        <!-- Entrée système HOME : permet à Android de proposer SNOT TV comme écran d'accueil.
+             L'activité principale reste aussi visible dans les lanceurs classiques et TV. -->
         <activity-alias
             android:name=".HomeAlias"
             android:targetActivity=".MainActivity"

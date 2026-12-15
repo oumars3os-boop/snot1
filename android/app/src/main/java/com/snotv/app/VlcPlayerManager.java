@@ -789,15 +789,14 @@ public class VlcPlayerManager {
             return true;
         }
         if (drawer != null) {
-            // Laisser la ListView gérer nativement la navigation haut/bas sur Android TV pour éviter les blocages de touches rapides
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                return false;
+                consumedDpadKeys.add(keyCode);
+                moveDrawerSelection(keyCode == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
+                return true;
             }
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
                 consumedDpadKeys.add(keyCode);
-                int pos = channelList != null ? channelList.getSelectedItemPosition() : selectedChannelIndex;
-                if (pos == ListView.INVALID_POSITION) pos = selectedChannelIndex;
-                selectChannel(pos);
+                selectChannel(selectedChannelIndex);
                 return true;
             }
             return false;
@@ -909,8 +908,6 @@ public class VlcPlayerManager {
         channelList = new ListView(activity);
         channelList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         channelList.setSelector(new ColorDrawable(Color.TRANSPARENT));
-        channelList.setFocusable(true);
-        channelList.setFocusableInTouchMode(true);
         channelAdapter = new ChannelAdapter();
         channelList.setAdapter(channelAdapter);
         channelList.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {

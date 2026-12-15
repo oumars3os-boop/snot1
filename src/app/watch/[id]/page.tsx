@@ -10,12 +10,10 @@ import Link from "next/link";
 export const dynamic = "force-dynamic";
 
 export default async function WatchPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
   const user = await getCurrentUser();
-  // On garde la chaîne demandée : après reconnexion, on revient dessus au lieu de repasser par la liste.
-  if (!user) redirect(`/login?next=${encodeURIComponent(`/watch/${id}`)}`);
-  let watchId = id;
-  try { watchId = decodeURIComponent(id); } catch {}
+  if (!user) redirect("/login");
+  const { id } = await params;
+  const watchId = decodeURIComponent(id);
 
   const resolved = await resolveWatch(watchId, user);
   if (!resolved) {

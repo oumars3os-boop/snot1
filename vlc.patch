@@ -1,0 +1,919 @@
+diff -ruN a/src/app/api/realtime/route.ts b/src/app/api/realtime/route.ts
+--- a/src/app/api/realtime/route.ts	2026-12-15 08:09:41.449695616 +0000
++++ b/src/app/api/realtime/route.ts	2026-12-15 08:29:58.486302933 +0000
+@@ -20,6 +20,7 @@
+       const listener = (event: RealtimeEventPayload) => {
+         try {
+           // Filtrage par destinataire : Admin reçoit tout, Client reçoit uniquement ce qui le concerne
++          if (event.type === "client_list_update" && user.role !== "admin") return;
+           const isForThisUser =
+             user.role === "admin" ||
+             event.userId === undefined ||
+diff -ruN a/src/app/api/v1/realtime/route.ts b/src/app/api/v1/realtime/route.ts
+--- a/src/app/api/v1/realtime/route.ts	2026-12-15 08:09:41.451168940 +0000
++++ b/src/app/api/v1/realtime/route.ts	2026-12-15 08:29:58.486454724 +0000
+@@ -27,6 +27,7 @@
+ 
+       const listener = (event: RealtimeEventPayload) => {
+         try {
++          if (event.type === "client_list_update" && user.role !== "admin") return;
+           const isForThisUser = user.role === "admin" || event.userId === undefined || event.userId === user.id;
+           if (isForThisUser) {
+             controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+diff -ruN a/src/app/api/version/route.ts b/src/app/api/version/route.ts
+--- a/src/app/api/version/route.ts	2026-12-15 08:09:41.452036645 +0000
++++ b/src/app/api/version/route.ts	2026-12-15 08:31:19.906003920 +0000
+@@ -3,7 +3,7 @@
+ export const dynamic = "force-dynamic";
+ 
+ // Identifiant de version du build (généré au démarrage de l'application)
+-const BUILD_VERSION = process.env.BUILD_ID || process.env.VERCEL_GIT_COMMIT_SHA || `build-${Date.now()}`;
++const BUILD_VERSION = process.env.BUILD_ID || process.env.RAILWAY_GIT_COMMIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA || `build-${Date.now()}`;
+ 
+ export async function GET() {
+   return NextResponse.json(
+diff -ruN a/src/app/globals.css b/src/app/globals.css
+--- a/src/app/globals.css	2026-12-15 08:09:41.452329516 +0000
++++ b/src/app/globals.css	2026-12-15 08:26:01.762289085 +0000
+@@ -17,3 +17,17 @@
+ ::-webkit-scrollbar { width: 10px; height: 10px; }
+ ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 8px; }
+ ::-webkit-scrollbar-track { background: transparent; }
++
++/* Grille des chaînes : petites tuiles, nombre de colonnes adapté à la largeur réelle de l'écran.
++   Repli en flex pour les vieux WebView Android (sans CSS Grid). */
++.snot-channel-grid { display: flex; flex-wrap: wrap; margin: -4px; }
++.snot-channel-grid > * { width: 150px; margin: 4px; }
++@supports (display: grid) {
++  .snot-channel-grid {
++    display: grid;
++    margin: 0;
++    gap: 10px;
++    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
++  }
++  .snot-channel-grid > * { width: auto; margin: 0; }
++}
+diff -ruN a/src/components/AuthForm.tsx b/src/components/AuthForm.tsx
+--- a/src/components/AuthForm.tsx	2026-12-15 08:09:41.453474084 +0000
++++ b/src/components/AuthForm.tsx	2026-12-15 08:26:01.763420535 +0000
+@@ -2,6 +2,8 @@
+ import { Suspense, useState } from "react";
+ import { useRouter, useSearchParams } from "next/navigation";
+ import { safeStorage } from "@/lib/safeStorage";
++import { Capacitor } from "@capacitor/core";
++import { AuthSessionBridge } from "@/lib/authSessionBridge";
+ 
+ type Audience = "admin" | "client" | "any";
+ 
+@@ -51,6 +53,14 @@
+       safeStorage.setItem("snot_native_token", data.token);
+     }
+ 
++    try {
++      if (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("AuthSessionBridge")) {
++        await AuthSessionBridge.flushAndVerifySessionCookie();
++      }
++    } catch {
++      // Sans conséquence : le jeton natif permet de restaurer la session.
++    }
++
+     const next = search.get("next");
+     const target = next && next.startsWith("/") && !next.startsWith("//")
+       ? next
+diff -ruN a/src/components/ChannelCard.tsx b/src/components/ChannelCard.tsx
+--- a/src/components/ChannelCard.tsx	2026-12-15 08:09:41.453634851 +0000
++++ b/src/components/ChannelCard.tsx	2026-12-15 08:31:19.904923819 +0000
+@@ -5,10 +5,8 @@
+ import { useRouter } from "next/navigation";
+ import { Capacitor } from "@capacitor/core";
+ import type { ChannelLite } from "@/lib/catalog";
+-import { imgSrc } from "@/lib/stream";
+ import { parseTvKeyEvent } from "@/lib/tvRemote";
+ import SmartImg from "./SmartImg";
+-import { openInVlc } from "@/lib/vlc";
+ 
+ export default function ChannelCard({ channel, isFavorite = true }: { channel: ChannelLite; isFavorite?: boolean }) {
+   const router = useRouter();
+@@ -92,25 +90,6 @@
+     }
+   }
+ 
+-  async function handleOpenVlc(e: React.MouseEvent) {
+-    e.preventDefault();
+-    e.stopPropagation();
+-    try {
+-      const res = await fetch("/api/client/vlc-token");
+-      if (res.ok) {
+-        const data = await res.json();
+-        const host = window.location.host;
+-        const protocol = window.location.protocol;
+-        const vlcStreamUrl = `${protocol}//${host}/api/vlc/stream?token=${data.token}&id=${encodeURIComponent(channel.id)}`;
+-        openInVlc(vlcStreamUrl, channel.name);
+-      } else {
+-        window.open("https://www.videolan.org/vlc/", "_blank");
+-      }
+-    } catch {
+-      window.open("https://www.videolan.org/vlc/", "_blank");
+-    }
+-  }
+-
+   return (
+     <div className="relative">
+       {toastMsg && (
+@@ -128,11 +107,11 @@
+         onTouchStart={startHold}
+         onTouchEnd={stopHold}
+         onContextMenu={(e) => e.preventDefault()}
+-        className="group relative flex flex-col justify-between aspect-square rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4 transition-all duration-200 hover:border-brand-500 hover:bg-zinc-800/80 hover:scale-[1.02] focus:outline-none focus:ring-4 focus:ring-brand-500 focus:border-brand-500 focus:scale-105 shadow-xl select-none overflow-hidden"
++        className="group relative flex flex-col rounded-xl border border-zinc-800 bg-zinc-900/90 p-2 transition-all duration-200 hover:border-brand-500 hover:bg-zinc-800/80 focus:outline-none focus:ring-4 focus:ring-brand-500 focus:border-brand-500 focus:scale-105 select-none overflow-hidden"
+       >
+         <div
+           title="Maintenir 1 seconde pour cocher/décocher les favoris"
+-          className="absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-zinc-950/95 text-lg shadow-lg transition hover:scale-110 focus:outline-none"
++          className="absolute right-1.5 top-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-zinc-950/95 text-sm focus:outline-none"
+         >
+           {holdProgress > 0 && (
+             <svg className="absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 36 36">
+@@ -157,22 +136,15 @@
+           <span className="relative z-10">{isFav ? "⭐" : "☆"}</span>
+         </div>
+ 
+-        <div className="flex flex-1 items-center justify-center overflow-hidden rounded-xl bg-zinc-950 p-2 my-2">
+-          <SmartImg src={imgSrc(channel.logo)} fallback={channel.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
++        <div className="flex h-14 items-center justify-center overflow-hidden rounded-lg bg-zinc-950 p-1 my-1.5">
++          <SmartImg src={channel.logo || undefined} fallback={channel.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
+         </div>
+ 
+         <div className="min-w-0 space-y-0.5">
+-          <p className="truncate text-sm font-bold text-white group-hover:text-brand-300">{channel.name}</p>
+-          {channel.group && <p className="truncate text-xs text-zinc-400">{channel.group}</p>}
++          <p className="truncate text-xs font-bold text-white group-hover:text-brand-300">{channel.name}</p>
++          {channel.group && <p className="truncate text-[10px] text-zinc-400">{channel.group}</p>}
+         </div>
+ 
+-        <button
+-          onClick={handleOpenVlc}
+-          title="Ouvrir dans l'application VLC"
+-          className="mt-1 flex items-center justify-center gap-1.5 rounded-lg border border-orange-500/50 bg-orange-500/10 py-1.5 text-xs font-bold text-orange-400 hover:bg-orange-500/20 transition"
+-        >
+-          <span>📙 Ouvrir dans VLC</span>
+-        </button>
+       </Link>
+     </div>
+   );
+diff -ruN a/src/components/ClientChannelsView.tsx b/src/components/ClientChannelsView.tsx
+--- a/src/components/ClientChannelsView.tsx	2026-12-15 08:09:41.453775322 +0000
++++ b/src/components/ClientChannelsView.tsx	2026-12-15 08:26:01.761997174 +0000
+@@ -169,7 +169,7 @@
+               </button>
+             </div>
+           ) : (
+-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
++            <div className="snot-channel-grid">
+               {favoriteChannels.map((c) => (
+                 <div key={c.id} onClick={cancelTimer}>
+                   <ChannelCard channel={c} isFavorite={favIds.includes(c.id)} />
+@@ -193,7 +193,7 @@
+               Aucune chaîne n'est disponible pour le moment. Contactez votre administrateur.
+             </p>
+           ) : (
+-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
++            <div className="snot-channel-grid">
+               {items.map((c) => (
+                 <div key={c.id} onClick={cancelTimer}>
+                   <ChannelCard channel={c} isFavorite={favIds.includes(c.id)} />
+diff -ruN a/src/components/NativeVlcPlayer.tsx b/src/components/NativeVlcPlayer.tsx
+--- a/src/components/NativeVlcPlayer.tsx	1970-01-01 00:00:00.000000000 +0000
++++ b/src/components/NativeVlcPlayer.tsx	2026-12-15 08:09:53.853907811 +0000
+@@ -0,0 +1,134 @@
++"use client";
++
++import { useEffect, useRef } from "react";
++import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
++import { VlcPlayer } from "@/lib/vlcNative";
++
++export interface VlcChannel {
++  id: string;
++  name: string;
++  group?: string;
++  logo?: string;
++}
++
++/** Vrai uniquement dans l'application Android (Capacitor) qui embarque le plugin libVLC. */
++export function canUseNativeVlc(): boolean {
++  try {
++    return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("VlcPlayer");
++  } catch {
++    return false;
++  }
++}
++
++function absoluteUrl(url: string): string {
++  try {
++    return new URL(url, window.location.origin).toString();
++  } catch {
++    return url;
++  }
++}
++
++/**
++ * Lecture dans le lecteur VLC INTÉGRÉ à l'application (libVLC, affiché par-dessus le WebView).
++ * Aucune application externe n'est ouverte.
++ */
++export default function NativeVlcPlayer({
++  url,
++  channels,
++  currentChannelId,
++  onClosed,
++  onChannelSelected,
++  onUnavailable,
++}: {
++  url: string;
++  channels: VlcChannel[];
++  currentChannelId: string;
++  onClosed: () => void;
++  onChannelSelected: (id: string) => void;
++  onUnavailable: () => void;
++}) {
++  const sessionRef = useRef(`vlc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
++  const startedRef = useRef(false);
++  const disposedRef = useRef(false);
++  const channelsRef = useRef<VlcChannel[]>(channels);
++  const currentRef = useRef(currentChannelId);
++  const callbacksRef = useRef({ onClosed, onChannelSelected, onUnavailable });
++
++  channelsRef.current = channels;
++  currentRef.current = currentChannelId;
++  callbacksRef.current = { onClosed, onChannelSelected, onUnavailable };
++
++  async function pushChannels() {
++    if (!startedRef.current || disposedRef.current) return;
++    const list = channelsRef.current;
++    if (list.length) await VlcPlayer.setChannels({ channels: JSON.stringify(list) });
++    if (currentRef.current) await VlcPlayer.setCurrentChannel({ channelId: currentRef.current });
++  }
++
++  // Écouteurs natifs + arrêt propre au démontage (sans déclencher « closed »).
++  useEffect(() => {
++    disposedRef.current = false;
++    const handles: PluginListenerHandle[] = [];
++    let cancelled = false;
++    const sessionId = sessionRef.current;
++
++    (async () => {
++      try {
++        const registered = [
++          await VlcPlayer.addListener("closed", () => {
++            if (!disposedRef.current) callbacksRef.current.onClosed();
++          }),
++          await VlcPlayer.addListener("channelSelected", (event) => {
++            if (!disposedRef.current && event?.id) callbacksRef.current.onChannelSelected(event.id);
++          }),
++        ];
++        if (cancelled) registered.forEach((h) => void h.remove());
++        else handles.push(...registered);
++      } catch {}
++    })();
++
++    return () => {
++      cancelled = true;
++      disposedRef.current = true;
++      startedRef.current = false;
++      handles.forEach((h) => void h.remove());
++      VlcPlayer.stop({ sessionId }).catch(() => {});
++    };
++  }, []);
++
++  // Lecture : (re)lance VLC à chaque changement d'URL (zapping). Le plateau natif est conservé.
++  useEffect(() => {
++    let alive = true;
++    (async () => {
++      try {
++        await VlcPlayer.play({ url: absoluteUrl(url), sessionId: sessionRef.current });
++        if (disposedRef.current) {
++          VlcPlayer.stop({ sessionId: sessionRef.current }).catch(() => {});
++          return;
++        }
++        if (!alive) return;
++        startedRef.current = true;
++        // Le plugin vide la liste à chaque nouveau démarrage : on la renvoie après play().
++        await pushChannels();
++      } catch {
++        if (alive && !disposedRef.current) callbacksRef.current.onUnavailable();
++      }
++    })();
++    return () => {
++      alive = false;
++    };
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [url]);
++
++  // Liste des chaînes chargée après coup / chaîne courante modifiée.
++  useEffect(() => {
++    pushChannels().catch(() => {});
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [channels, currentChannelId]);
++
++  return (
++    <div className="flex h-full w-full items-center justify-center bg-black">
++      <p className="animate-pulse text-sm font-semibold text-zinc-400">Lecteur VLC intégré…</p>
++    </div>
++  );
++}
+diff -ruN a/src/components/RealtimeSubscriber.tsx b/src/components/RealtimeSubscriber.tsx
+--- a/src/components/RealtimeSubscriber.tsx	2026-12-15 08:09:41.454207485 +0000
++++ b/src/components/RealtimeSubscriber.tsx	2026-12-15 08:29:58.486109886 +0000
+@@ -1,10 +1,13 @@
+ "use client";
+ 
+-import { useEffect } from "react";
+-import { useRouter } from "next/navigation";
++import { useEffect, useRef } from "react";
++import { usePathname, useRouter } from "next/navigation";
+ 
+ export default function RealtimeSubscriber() {
+   const router = useRouter();
++  const pathname = usePathname();
++  const pathnameRef = useRef(pathname);
++  pathnameRef.current = pathname;
+ 
+   useEffect(() => {
+     let eventSource: EventSource | null = null;
+@@ -20,7 +23,8 @@
+           if (payload.type === "channel_update") {
+             // Mettre à jour la vue des chaînes sans recharger toute la page
+             window.dispatchEvent(new CustomEvent("snot_channels_updated"));
+-            router.refresh();
++            // Jamais de rafraîchissement de page pendant la lecture d'une vidéo.
++            if (!pathnameRef.current?.startsWith("/watch")) router.refresh();
+           } else if (payload.type === "session_revoked") {
+             // Un événement de révocation peut arriver juste après une reconnexion
+             // sur le même navigateur. Ne rediriger que si le cookie courant est
+@@ -43,7 +47,7 @@
+             router.refresh();
+           } else if (payload.type === "client_list_update") {
+             window.dispatchEvent(new CustomEvent("snot_client_list_updated"));
+-            router.refresh();
++            if (!pathnameRef.current?.startsWith("/watch")) router.refresh();
+           }
+         } catch {
+           // Ignorer les messages de ping/keepalive
+diff -ruN a/src/components/SessionChecker.tsx b/src/components/SessionChecker.tsx
+--- a/src/components/SessionChecker.tsx	2026-12-15 08:09:41.454247383 +0000
++++ b/src/components/SessionChecker.tsx	2026-12-15 08:26:01.763257801 +0000
+@@ -28,6 +28,16 @@
+         // déconnecter l'utilisateur. La restauration n'est tentée que sur 401.
+         if (res.status !== 401) return;
+ 
++        // Un 401 isolé peut venir d'un WebView lent ou d'un cookie pas encore relu :
++        // on revérifie après quelques secondes avant de toucher à la session.
++        await new Promise((resolve) => setTimeout(resolve, 4000));
++        if (cancelled) return;
++        const recheck = await fetch("/api/session/check", {
++          credentials: "same-origin",
++          cache: "no-store",
++        }).catch(() => null);
++        if (cancelled || !recheck || recheck.status !== 401) return;
++
+         const token = safeStorage.getItem("snot_native_token");
+         if (token) {
+           const syncRes = await fetch("/api/auth/sync-token", {
+diff -ruN a/src/components/WatchClient.tsx b/src/components/WatchClient.tsx
+--- a/src/components/WatchClient.tsx	2026-12-15 08:09:41.454434852 +0000
++++ b/src/components/WatchClient.tsx	2026-12-15 08:31:36.226447390 +0000
+@@ -1,11 +1,11 @@
+ "use client";
+ 
+-import { useEffect, useRef, useState, useCallback } from "react";
++import { useEffect, useRef, useState, useCallback, useMemo } from "react";
+ import { useRouter } from "next/navigation";
+ import VideoPlayer from "./VideoPlayer";
++import NativeVlcPlayer, { canUseNativeVlc, type VlcChannel } from "./NativeVlcPlayer";
+ import type { ChannelLite } from "@/lib/catalog";
+ import SmartImg from "./SmartImg";
+-import { imgSrc } from "@/lib/stream";
+ import { parseTvKeyEvent } from "@/lib/tvRemote";
+ 
+ export default function WatchClient({
+@@ -19,6 +19,9 @@
+   const [showOverlay, setShowOverlay] = useState(false);
+   const [selectedIndex, setSelectedIndex] = useState(0);
+   const [osdMsg, setOsdMsg] = useState<string | null>(null);
++  // "pending" : on décide côté client (évite de démarrer video.js puis de basculer).
++  // "vlc"     : application Android -> lecteur VLC intégré. "web" : navigateur -> video.js.
++  const [playerMode, setPlayerMode] = useState<"pending" | "vlc" | "web">("pending");
+ 
+   const timerRef = useRef<NodeJS.Timeout | null>(null);
+   const osdTimerRef = useRef<NodeJS.Timeout | null>(null);
+@@ -37,6 +40,16 @@
+   try { currentId = encodedId ? decodeURIComponent(encodedId) : ""; } catch {}
+   const currentIndex = channels.findIndex((channel) => channel.id === currentId);
+ 
++  // L'URL de lecture est re-signée (donc différente) à chaque rendu serveur, par exemple lors d'un
++  // router.refresh(). On la fige pour la chaîne en cours afin de ne jamais relancer la lecture.
++  const stableUrlRef = useRef<{ key: string; url: string } | null>(null);
++  // Clé construite uniquement à partir des props (window.location peut être en retard d'un rendu).
++  const urlKey = [title, prevId, nextId, backHref, kind, ext].join("|");
++  if (!stableUrlRef.current || stableUrlRef.current.key !== urlKey) {
++    stableUrlRef.current = { key: urlKey, url };
++  }
++  const playUrl = stableUrlRef.current.url;
++
+   const loadChannels = useCallback(async () => {
+     try {
+       const res = await fetch("/api/channels?page=1&limit=20000", { credentials: "same-origin", cache: "no-store" });
+@@ -54,6 +67,24 @@
+   }, [loadChannels]);
+ 
+   useEffect(() => {
++    setPlayerMode(canUseNativeVlc() ? "vlc" : "web");
++  }, []);
++
++  const vlcChannels = useMemo<VlcChannel[]>(
++    () =>
++      channels.map((c) => {
++        const logo = c.logo ?? "";
++        return {
++          id: c.id,
++          name: c.name,
++          group: c.group ?? "",
++          logo: logo.startsWith("/") && typeof window !== "undefined" ? `${window.location.origin}${logo}` : logo,
++        };
++      }),
++    [channels],
++  );
++
++  useEffect(() => {
+     if (currentIndex >= 0) setSelectedIndex(currentIndex);
+   }, [currentIndex]);
+ 
+@@ -164,7 +195,20 @@
+   return (
+     <div className="fixed inset-0 z-50 flex h-screen w-screen overflow-hidden bg-black select-none">
+       <div className="absolute inset-0 h-full w-full">
+-        <VideoPlayer url={url} hls={kind === "live"} />
++        {playerMode === "vlc" ? (
++          <NativeVlcPlayer
++            url={playUrl}
++            channels={vlcChannels}
++            currentChannelId={currentId}
++            onClosed={() => router.push(backHref)}
++            onChannelSelected={(id) => go(id)}
++            onUnavailable={() => setPlayerMode("web")}
++          />
++        ) : playerMode === "web" ? (
++          <VideoPlayer url={playUrl} hls={kind === "live"} />
++        ) : (
++          <div className="h-full w-full bg-black" />
++        )}
+       </div>
+ 
+       {/* Bouton carré en bas de l'écran activé automatiquement */}
+@@ -218,7 +262,7 @@
+                     #{idx + 1}
+                   </span>
+                   <div className="h-8 w-8 flex-shrink-0 overflow-hidden rounded bg-zinc-950 flex items-center justify-center">
+-                    <SmartImg src={imgSrc(c.logo)} fallback={c.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
++                    <SmartImg src={c.logo || undefined} fallback={c.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
+                   </div>
+                   <div className="min-w-0 flex-1">
+                     <p className="truncate text-xs font-semibold text-white group-hover:text-brand-300">{c.name}</p>
+diff -ruN a/src/lib/catalog.ts b/src/lib/catalog.ts
+--- a/src/lib/catalog.ts	2026-12-15 08:09:41.454821878 +0000
++++ b/src/lib/catalog.ts	2026-12-15 08:31:19.904535120 +0000
+@@ -3,6 +3,7 @@
+   catalogCounts, getChannelRow, getXtreamItemWithPlaylist, isChannelAllowedForClient,
+   listAllChannelsFlat, listChannelGroups, listXtreamGroups, neighborChannels, queryChannelsPage, queryXtreamPage,
+ } from "./db";
++import { imgSrc } from "./stream";
+ import { buildEpisodeUrl, buildMovieUrl, fetchSeriesInfo, type SeriesDetail, type XtreamCfg } from "./xtream";
+ 
+ export type { Channel } from "./channels";
+@@ -35,7 +36,9 @@
+     page === 1 ? Promise.resolve(first) : queryChannelsPage({ clientId: cid, q, group, limit, offset: (page - 1) * limit }),
+     listChannelGroups(cid),
+   ]);
+-  return { items: res.items, total: first.total, page, pages, groups };
++  // Les logos en http:// passent par le relais d'images signé (le navigateur bloque le contenu mixte).
++  const items = res.items.map((c) => ({ ...c, logo: imgSrc(c.logo) }));
++  return { items, total: first.total, page, pages, groups };
+ }
+ 
+ async function pageXtream(kind: "movie" | "series", o: PageOpts): Promise<PageResult<VodLite>> {
+diff -ruN a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+--- a/android/app/src/main/AndroidManifest.xml	2026-12-15 08:09:41.436684219 +0000
++++ b/android/app/src/main/AndroidManifest.xml	2026-12-15 08:22:11.351199935 +0000
+@@ -12,6 +12,7 @@
+     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
++    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+     <!-- Contrôle système & Overlays -->
+     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+@@ -68,19 +69,44 @@
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+-                <category android:name="android.intent.category.HOME" />
+                 <category android:name="android.intent.category.DEFAULT" />
+                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+             </intent-filter>
+ 
+         </activity>
+ 
++        <!-- Rôle « application d'accueil ». Désactivé par un appui de 30 s sur Retour,
++             réactivé au prochain lancement de l'application. -->
++        <activity-alias
++            android:name=".HomeAlias"
++            android:targetActivity=".MainActivity"
++            android:enabled="true"
++            android:exported="true"
++            android:label="@string/app_name">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.HOME" />
++                <category android:name="android.intent.category.DEFAULT" />
++            </intent-filter>
++        </activity-alias>
++
+         <activity
+             android:name=".AdminProgramsActivity"
+             android:exported="false"
+             android:theme="@style/AppTheme.NoActionBar" />
+ 
+         <receiver
++            android:name=".BootReceiver"
++            android:enabled="true"
++            android:exported="true">
++            <intent-filter>
++                <action android:name="android.intent.action.BOOT_COMPLETED" />
++                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
++                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
++            </intent-filter>
++        </receiver>
++
++        <receiver
+             android:name=".KioskDeviceAdminReceiver"
+             android:description="@string/app_name"
+             android:exported="true"
+diff -ruN a/android/app/src/main/java/com/snotv/app/BootReceiver.java b/android/app/src/main/java/com/snotv/app/BootReceiver.java
+--- a/android/app/src/main/java/com/snotv/app/BootReceiver.java	1970-01-01 00:00:00.000000000 +0000
++++ b/android/app/src/main/java/com/snotv/app/BootReceiver.java	2026-12-15 08:17:14.601509383 +0000
+@@ -0,0 +1,31 @@
++package com.snotv.app;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.util.Log;
++
++/**
++ * Lance l'application automatiquement dès que l'appareil a démarré.
++ */
++public class BootReceiver extends BroadcastReceiver {
++
++    private static final String TAG = "SnotBootReceiver";
++
++    @Override
++    public void onReceive(Context context, Intent intent) {
++        String action = intent == null ? null : intent.getAction();
++        if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
++            && !"android.intent.action.QUICKBOOT_POWERON".equals(action)
++            && !"com.htc.intent.action.QUICKBOOT_POWERON".equals(action)) {
++            return;
++        }
++        try {
++            Intent launch = new Intent(context, MainActivity.class);
++            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
++            context.startActivity(launch);
++        } catch (RuntimeException error) {
++            Log.e(TAG, "Impossible de lancer l'application au démarrage.", error);
++        }
++    }
++}
+diff -ruN a/android/app/src/main/java/com/snotv/app/MainActivity.java b/android/app/src/main/java/com/snotv/app/MainActivity.java
+--- a/android/app/src/main/java/com/snotv/app/MainActivity.java	2026-12-15 08:09:41.437152899 +0000
++++ b/android/app/src/main/java/com/snotv/app/MainActivity.java	2026-12-15 08:26:01.763777349 +0000
+@@ -10,6 +10,8 @@
+ import android.content.ComponentName;
+ import android.content.Intent;
+ import android.content.IntentFilter;
++import android.content.pm.PackageManager;
++import android.content.pm.ResolveInfo;
+ import android.app.admin.DevicePolicyManager;
+ import android.app.role.RoleManager;
+ import android.provider.Settings;
+@@ -36,6 +38,10 @@
+     private ConnectivityManager.NetworkCallback networkCallback;
+     private boolean networkCallbackRegistered;
+     private boolean kioskConfigured;
++    private static final String HOME_ALIAS = "com.snotv.app.HomeAlias";
++    private static final long BACK_HOLD_RELEASE_MS = 30000;
++    private Runnable backHoldRelease;
++    private boolean backHoldTriggered;
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+@@ -50,6 +56,8 @@
+         connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+         updateNetworkAvailability(isNetworkAvailable());
+         registerNetworkCallback();
++        // À chaque lancement (icône, démarrage de l'appareil), le mode launcher est réarmé.
++        setLauncherEnabled(true);
+         configureManagedLauncher();
+         requestHomeRoleIfNeeded();
+ 
+@@ -64,7 +72,14 @@
+     @Override
+     public boolean dispatchKeyEvent(KeyEvent event) {
+         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+-            if (event.getAction() == KeyEvent.ACTION_UP) {
++            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
++                startBackHoldTimer();
++            } else if (event.getAction() == KeyEvent.ACTION_UP) {
++                cancelBackHoldTimer();
++                if (backHoldTriggered) {
++                    backHoldTriggered = false;
++                    return true;
++                }
+                 handleBackPressed();
+             }
+             return true;
+@@ -113,6 +128,26 @@
+         }
+     }
+ 
++    private void flushCookies() {
++        try {
++            CookieManager.getInstance().flush();
++        } catch (RuntimeException error) {
++            Log.w(TAG, "Impossible d'écrire les cookies sur disque.", error);
++        }
++    }
++
++    @Override
++    public void onPause() {
++        flushCookies();
++        super.onPause();
++    }
++
++    @Override
++    public void onStop() {
++        flushCookies();
++        super.onStop();
++    }
++
+     public void playVlc(
+         String url,
+         String sessionId,
+@@ -121,6 +156,7 @@
+         VlcPlayerManager.ChannelSelectionListener onChannelSelected,
+         VlcPlayerManager.PlaybackErrorListener onPlaybackError
+     ) {
++        flushCookies();
+         vlcPlayerManager.play(url, sessionId, headers, () -> {
+             restoreSystemUi();
+             onClose.run();
+@@ -188,11 +224,89 @@
+         if (vlcPlayerManager != null && vlcPlayerManager.isShowing()) {
+             vlcPlayerManager.stop();
+         }
++        // Comme application d'accueil, on ne quitte jamais l'écran d'accueil avec Retour.
++        if (isDefaultHome()) {
++            return;
++        }
+         finish();
+     }
+ 
++    private boolean isDefaultHome() {
++        try {
++            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
++            ResolveInfo info = getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
++            return info != null && info.activityInfo != null
++                && getPackageName().equals(info.activityInfo.packageName);
++        } catch (RuntimeException error) {
++            return false;
++        }
++    }
++
++    private void setLauncherEnabled(boolean enabled) {
++        try {
++            getPackageManager().setComponentEnabledSetting(
++                new ComponentName(getPackageName(), HOME_ALIAS),
++                enabled
++                    ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
++                    : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
++                PackageManager.DONT_KILL_APP
++            );
++        } catch (RuntimeException error) {
++            Log.w(TAG, "Impossible de changer l'état du mode launcher.", error);
++        }
++    }
++
++    private void startBackHoldTimer() {
++        cancelBackHoldTimer();
++        backHoldTriggered = false;
++        backHoldRelease = () -> {
++            backHoldRelease = null;
++            backHoldTriggered = true;
++            releaseLauncher();
++        };
++        mainHandler.postDelayed(backHoldRelease, BACK_HOLD_RELEASE_MS);
++    }
++
++    private void cancelBackHoldTimer() {
++        if (backHoldRelease != null) {
++            mainHandler.removeCallbacks(backHoldRelease);
++            backHoldRelease = null;
++        }
++    }
++
++    // Retour maintenu 30 s : l'application rend la main à l'autre launcher.
++    private void releaseLauncher() {
++        if (vlcPlayerManager != null && vlcPlayerManager.isShowing()) {
++            vlcPlayerManager.stop();
++        }
++        DevicePolicyManager policy = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
++        if (policy != null && policy.isDeviceOwnerApp(getPackageName())) {
++            try {
++                ComponentName admin = new ComponentName(this, KioskDeviceAdminReceiver.class);
++                stopLockTask();
++                policy.clearPackagePersistentPreferredActivities(admin, getPackageName());
++                policy.setLockTaskPackages(admin, new String[0]);
++            } catch (RuntimeException error) {
++                Log.w(TAG, "Libération du mode kiosque incomplète.", error);
++            }
++        }
++        kioskConfigured = false;
++        setLauncherEnabled(false);
++        Toast.makeText(this, "Mode launcher désactivé.", Toast.LENGTH_LONG).show();
++        try {
++            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
++            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++            startActivity(home);
++        } catch (RuntimeException error) {
++            Log.w(TAG, "Impossible d'ouvrir l'autre launcher.", error);
++        }
++        // La prochaine ouverture de l'application repasse par onCreate et réarme le mode launcher.
++        finishAndRemoveTask();
++    }
++
+     @Override
+     public void onDestroy() {
++        cancelBackHoldTimer();
+         if (networkCallbackRegistered && connectivityManager != null && networkCallback != null) {
+             try {
+                 connectivityManager.unregisterNetworkCallback(networkCallback);
+@@ -236,7 +350,7 @@
+             policy.addPersistentPreferredActivity(
+                 admin,
+                 homeFilter,
+-                new ComponentName(this, MainActivity.class)
++                new ComponentName(getPackageName(), HOME_ALIAS)
+             );
+             kioskConfigured = true;
+         } catch (SecurityException | IllegalArgumentException error) {
+@@ -280,10 +394,28 @@
+             if (roleManager != null && !roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
+                 Toast.makeText(this, "Sélectionnez SNOT comme application d'accueil dans les paramètres.", Toast.LENGTH_LONG).show();
+                 openHomeSettings();
++                requestOverlayPermissionIfNeeded();
+             }
+         }
+     }
+ 
++    // Sur Android 10+, le lancement automatique au démarrage exige soit d'être l'application
++    // d'accueil, soit l'autorisation « Afficher par-dessus d'autres applications ».
++    private void requestOverlayPermissionIfNeeded() {
++        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M
++            || Settings.canDrawOverlays(this)) {
++            return;
++        }
++        try {
++            startActivity(new Intent(
++                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
++                android.net.Uri.parse("package:" + getPackageName())
++            ));
++        } catch (RuntimeException error) {
++            Log.w(TAG, "Autorisation d'affichage par-dessus les autres applications indisponible.", error);
++        }
++    }
++
+     private void openHomeSettings() {
+         Intent intent = new Intent(Settings.ACTION_HOME_SETTINGS);
+         try {
+diff -ruN a/android/app/src/main/java/com/snotv/app/VlcPlayerManager.java b/android/app/src/main/java/com/snotv/app/VlcPlayerManager.java
+--- a/android/app/src/main/java/com/snotv/app/VlcPlayerManager.java	2026-12-15 08:09:41.437268312 +0000
++++ b/android/app/src/main/java/com/snotv/app/VlcPlayerManager.java	2026-12-15 08:14:48.004985230 +0000
+@@ -152,11 +152,12 @@
+     public VlcPlayerManager(Context context) {
+         activity = (Activity) context;
+         ArrayList<String> options = new ArrayList<>();
+-        options.add("--no-drop-late-frames");
+-        options.add("--no-skip-frames");
++        // Cache court (3 s) : avec 30 s, aucune image n'apparaissait avant le watchdog de 3 s
++        // et la lecture était relancée en boucle. Les images en retard peuvent être ignorées
++        // pour rester fluide sur les box Android modestes.
+         options.add("--rtsp-tcp");
+-        options.add("--network-caching=30000");
+-        options.add("--live-caching=30000");
++        options.add("--network-caching=3000");
++        options.add("--live-caching=3000");
+         libVLC = new LibVLC(context, options);
+         createMediaPlayer(0);
+     }
+@@ -782,6 +783,11 @@
+             }
+             return true;
+         }
++        if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
++            consumedDpadKeys.add(keyCode);
++            zapChannel(keyCode == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : -1);
++            return true;
++        }
+         if (drawer != null) {
+             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                 consumedDpadKeys.add(keyCode);
+@@ -800,6 +806,12 @@
+             openChannelDrawer();
+             return true;
+         }
++        // Zapping rapide sans afficher la liste : gauche = chaîne précédente, droite = suivante.
++        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
++            consumedDpadKeys.add(keyCode);
++            zapChannel(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
++            return true;
++        }
+         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+             || keyCode == KeyEvent.KEYCODE_ENTER
+             || keyCode == KeyEvent.KEYCODE_INFO
+@@ -1090,6 +1102,15 @@
+         }
+     }
+ 
++    private void zapChannel(int delta) {
++        if (channels.isEmpty()) {
++            return;
++        }
++        updateSelectedIndex();
++        int next = (selectedChannelIndex + delta + channels.size()) % channels.size();
++        selectChannel(next);
++    }
++
+     private void updateSelectedIndex() {
+         for (int i = 0; i < channels.size(); i++) {
+             if (channels.get(i).id.equals(currentChannelId)) {
+diff -ruN a/android-native-app/app/build.gradle.kts b/android-native-app/app/build.gradle.kts
+--- a/android-native-app/app/build.gradle.kts	2026-12-15 08:09:41.428880337 +0000
++++ b/android-native-app/app/build.gradle.kts	2026-12-15 08:31:19.907000246 +0000
+@@ -10,7 +10,7 @@
+ 
+     defaultConfig {
+         applicationId = "com.snot.admin"
+-        minSdk = 24
++        minSdk = 23
+         targetSdk = 35
+         versionCode = 2
+         versionName = "2.0"
+diff -ruN a/android-native-app/app/proguard-rules.pro b/android-native-app/app/proguard-rules.pro
+--- a/android-native-app/app/proguard-rules.pro	1970-01-01 00:00:00.000000000 +0000
++++ b/android-native-app/app/proguard-rules.pro	2026-12-15 08:31:19.909696968 +0000
+@@ -0,0 +1 @@
++# Règles ProGuard/R8 (minification désactivée pour le moment)
+diff -ruN a/android-native-app/app/src/main/java/com/snotv/nativeapp/MainActivity.kt b/android-native-app/app/src/main/java/com/snotv/nativeapp/MainActivity.kt
+--- a/android-native-app/app/src/main/java/com/snotv/nativeapp/MainActivity.kt	2026-12-15 08:09:41.430032834 +0000
++++ b/android-native-app/app/src/main/java/com/snotv/nativeapp/MainActivity.kt	2026-12-15 08:31:19.906574288 +0000
+@@ -188,15 +188,15 @@
+     LaunchedEffect(Unit) {
+         if (role != null) {
+             try {
+-                val valid = if (role == "admin") service.me().isSuccessful
+-                    else service.getChannels().isSuccessful
+-                if (!valid) {
++                val check: Response<*> = if (role == "admin") service.me() else service.getChannels()
++                // Seule une réponse 401/403 prouve que la session est invalide. Un réseau lent,
++                // un serveur qui démarre (5xx) ou un délai dépassé ne doivent jamais déconnecter.
++                if (check.code() == 401 || check.code() == 403) {
+                     VpsApiClient.clearAuth()
+                     role = null
+                 }
+             } catch (_: Exception) {
+-                VpsApiClient.clearAuth()
+-                role = null
++                // Erreur réseau : on garde la session.
+             }
+         }
+     }
+--- a/next.config.ts	2026-12-15 08:09:41.445211632 +0000
++++ b/next.config.ts	2026-12-15 08:31:19.905783033 +0000
+@@ -7,7 +7,8 @@
+   async headers() {
+     return [
+       {
+-        source: "/(.*)",
++        // Hors fichiers statiques : ceux-ci restent en cache (sinon tout le JS est retéléchargé à chaque page).
++        source: "/((?!_next/static|_next/image).*)",
+         headers: [
+           { key: "Cache-Control", value: "no-store, no-cache, must-revalidate, max-age=0" },
+           { key: "Pragma", value: "no-cache" },

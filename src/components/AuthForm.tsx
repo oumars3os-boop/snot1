@@ -2,6 +2,8 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { safeStorage } from "@/lib/safeStorage";
+import { Capacitor } from "@capacitor/core";
+import { AuthSessionBridge } from "@/lib/authSessionBridge";
 
 type Audience = "admin" | "client" | "any";
 
@@ -49,6 +51,14 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
 
     if (data.token) {
       safeStorage.setItem("snot_native_token", data.token);
+    }
+
+    try {
+      if (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("AuthSessionBridge")) {
+        await AuthSessionBridge.flushAndVerifySessionCookie();
+      }
+    } catch {
+      // Sans conséquence : le jeton natif permet de restaurer la session.
     }
 
     const next = search.get("next");

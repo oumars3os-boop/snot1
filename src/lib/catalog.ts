@@ -3,6 +3,7 @@ import {
   catalogCounts, getChannelRow, getXtreamItemWithPlaylist, isChannelAllowedForClient,
   listAllChannelsFlat, listChannelGroups, listXtreamGroups, neighborChannels, queryChannelsPage, queryXtreamPage,
 } from "./db";
+import { imgSrc } from "./stream";
 import { buildEpisodeUrl, buildMovieUrl, fetchSeriesInfo, type SeriesDetail, type XtreamCfg } from "./xtream";
 
 export type { Channel } from "./channels";
@@ -35,7 +36,9 @@ export async function pageChannels(user: U, o: PageOpts): Promise<PageResult<Cha
     page === 1 ? Promise.resolve(first) : queryChannelsPage({ clientId: cid, q, group, limit, offset: (page - 1) * limit }),
     listChannelGroups(cid),
   ]);
-  return { items: res.items, total: first.total, page, pages, groups };
+  // Les logos en http:// passent par le relais d'images signé (le navigateur bloque le contenu mixte).
+  const items = res.items.map((c) => ({ ...c, logo: imgSrc(c.logo) }));
+  return { items, total: first.total, page, pages, groups };
 }
 
 async function pageXtream(kind: "movie" | "series", o: PageOpts): Promise<PageResult<VodLite>> {

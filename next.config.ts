@@ -7,7 +7,8 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: "/(.*)",
+        // Hors fichiers statiques : ceux-ci restent en cache (sinon tout le JS est retéléchargé à chaque page).
+        source: "/((?!_next/static|_next/image).*)",
         headers: [
           { key: "Cache-Control", value: "no-store, no-cache, must-revalidate, max-age=0" },
           { key: "Pragma", value: "no-cache" },

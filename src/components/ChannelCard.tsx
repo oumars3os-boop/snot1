@@ -5,10 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Capacitor } from "@capacitor/core";
 import type { ChannelLite } from "@/lib/catalog";
-import { imgSrc } from "@/lib/stream";
 import { parseTvKeyEvent } from "@/lib/tvRemote";
 import SmartImg from "./SmartImg";
-import { openInVlc } from "@/lib/vlc";
 
 export default function ChannelCard({ channel, isFavorite = true }: { channel: ChannelLite; isFavorite?: boolean }) {
   const router = useRouter();
@@ -92,25 +90,6 @@ export default function ChannelCard({ channel, isFavorite = true }: { channel: C
     }
   }
 
-  async function handleOpenVlc(e: React.MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-    try {
-      const res = await fetch("/api/client/vlc-token");
-      if (res.ok) {
-        const data = await res.json();
-        const host = window.location.host;
-        const protocol = window.location.protocol;
-        const vlcStreamUrl = `${protocol}//${host}/api/vlc/stream?token=${data.token}&id=${encodeURIComponent(channel.id)}`;
-        openInVlc(vlcStreamUrl, channel.name);
-      } else {
-        window.open("https://www.videolan.org/vlc/", "_blank");
-      }
-    } catch {
-      window.open("https://www.videolan.org/vlc/", "_blank");
-    }
-  }
-
   return (
     <div className="relative">
       {toastMsg && (
@@ -128,11 +107,11 @@ export default function ChannelCard({ channel, isFavorite = true }: { channel: C
         onTouchStart={startHold}
         onTouchEnd={stopHold}
         onContextMenu={(e) => e.preventDefault()}
-        className="group relative flex flex-col justify-between aspect-square rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4 transition-all duration-200 hover:border-brand-500 hover:bg-zinc-800/80 hover:scale-[1.02] focus:outline-none focus:ring-4 focus:ring-brand-500 focus:border-brand-500 focus:scale-105 shadow-xl select-none overflow-hidden"
+        className="group relative flex flex-col rounded-xl border border-zinc-800 bg-zinc-900/90 p-2 transition-all duration-200 hover:border-brand-500 hover:bg-zinc-800/80 focus:outline-none focus:ring-4 focus:ring-brand-500 focus:border-brand-500 focus:scale-105 select-none overflow-hidden"
       >
         <div
           title="Maintenir 1 seconde pour cocher/décocher les favoris"
-          className="absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-zinc-950/95 text-lg shadow-lg transition hover:scale-110 focus:outline-none"
+          className="absolute right-1.5 top-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-zinc-950/95 text-sm focus:outline-none"
         >
           {holdProgress > 0 && (
             <svg className="absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 36 36">
@@ -157,22 +136,15 @@ export default function ChannelCard({ channel, isFavorite = true }: { channel: C
           <span className="relative z-10">{isFav ? "⭐" : "☆"}</span>
         </div>
 
-        <div className="flex flex-1 items-center justify-center overflow-hidden rounded-xl bg-zinc-950 p-2 my-2">
-          <SmartImg src={imgSrc(channel.logo)} fallback={channel.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
+        <div className="flex h-14 items-center justify-center overflow-hidden rounded-lg bg-zinc-950 p-1 my-1.5">
+          <SmartImg src={channel.logo || undefined} fallback={channel.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
         </div>
 
         <div className="min-w-0 space-y-0.5">
-          <p className="truncate text-sm font-bold text-white group-hover:text-brand-300">{channel.name}</p>
-          {channel.group && <p className="truncate text-xs text-zinc-400">{channel.group}</p>}
+          <p className="truncate text-xs font-bold text-white group-hover:text-brand-300">{channel.name}</p>
+          {channel.group && <p className="truncate text-[10px] text-zinc-400">{channel.group}</p>}
         </div>
 
-        <button
-          onClick={handleOpenVlc}
-          title="Ouvrir dans l'application VLC"
-          className="mt-1 flex items-center justify-center gap-1.5 rounded-lg border border-orange-500/50 bg-orange-500/10 py-1.5 text-xs font-bold text-orange-400 hover:bg-orange-500/20 transition"
-        >
-          <span>📙 Ouvrir dans VLC</span>
-        </button>
       </Link>
     </div>
   );

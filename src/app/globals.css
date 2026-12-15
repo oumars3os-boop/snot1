@@ -17,3 +17,17 @@ body {
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* Grille des chaînes : petites tuiles, nombre de colonnes adapté à la largeur réelle de l'écran.
+   Repli en flex pour les vieux WebView Android (sans CSS Grid). */
+.snot-channel-grid { display: flex; flex-wrap: wrap; margin: -4px; }
+.snot-channel-grid > * { width: 150px; margin: 4px; }
+@supports (display: grid) {
+  .snot-channel-grid {
+    display: grid;
+    margin: 0;
+    gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
+  .snot-channel-grid > * { width: auto; margin: 0; }
+}

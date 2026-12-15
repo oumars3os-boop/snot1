@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import VideoPlayer from "./VideoPlayer";
+import NativeVlcPlayer, { canUseNativeVlc, type VlcChannel } from "./NativeVlcPlayer";
 import type { ChannelLite } from "@/lib/catalog";
 import SmartImg from "./SmartImg";
-import { imgSrc } from "@/lib/stream";
 import { parseTvKeyEvent } from "@/lib/tvRemote";
 
 export default function WatchClient({
@@ -19,6 +19,9 @@ export default function WatchClient({
   const [showOverlay, setShowOverlay] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [osdMsg, setOsdMsg] = useState<string | null>(null);
+  // "pending" : on décide côté client (évite de démarrer video.js puis de basculer).
+  // "vlc"     : application Android -> lecteur VLC intégré. "web" : navigateur -> video.js.
+  const [playerMode, setPlayerMode] = useState<"pending" | "vlc" | "web">("pending");
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const osdTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -37,6 +40,16 @@ export default function WatchClient({
   try { currentId = encodedId ? decodeURIComponent(encodedId) : ""; } catch {}
   const currentIndex = channels.findIndex((channel) => channel.id === currentId);
 
+  // L'URL de lecture est re-signée (donc différente) à chaque rendu serveur, par exemple lors d'un
+  // router.refresh(). On la fige pour la chaîne en cours afin de ne jamais relancer la lecture.
+  const stableUrlRef = useRef<{ key: string; url: string } | null>(null);
+  // Clé construite uniquement à partir des props (window.location peut être en retard d'un rendu).
+  const urlKey = [title, prevId, nextId, backHref, kind, ext].join("|");
+  if (!stableUrlRef.current || stableUrlRef.current.key !== urlKey) {
+    stableUrlRef.current = { key: urlKey, url };
+  }
+  const playUrl = stableUrlRef.current.url;
+
   const loadChannels = useCallback(async () => {
     try {
       const res = await fetch("/api/channels?page=1&limit=20000", { credentials: "same-origin", cache: "no-store" });
@@ -52,6 +65,24 @@ export default function WatchClient({
   useEffect(() => {
     void loadChannels();
   }, [loadChannels]);
+
+  useEffect(() => {
+    setPlayerMode(canUseNativeVlc() ? "vlc" : "web");
+  }, []);
+
+  const vlcChannels = useMemo<VlcChannel[]>(
+    () =>
+      channels.map((c) => {
+        const logo = c.logo ?? "";
+        return {
+          id: c.id,
+          name: c.name,
+          group: c.group ?? "",
+          logo: logo.startsWith("/") && typeof window !== "undefined" ? `${window.location.origin}${logo}` : logo,
+        };
+      }),
+    [channels],
+  );
 
   useEffect(() => {
     if (currentIndex >= 0) setSelectedIndex(currentIndex);
@@ -164,7 +195,20 @@ export default function WatchClient({
   return (
     <div className="fixed inset-0 z-50 flex h-screen w-screen overflow-hidden bg-black select-none">
       <div className="absolute inset-0 h-full w-full">
-        <VideoPlayer url={url} hls={kind === "live"} />
+        {playerMode === "vlc" ? (
+          <NativeVlcPlayer
+            url={playUrl}
+            channels={vlcChannels}
+            currentChannelId={currentId}
+            onClosed={() => router.push(backHref)}
+            onChannelSelected={(id) => go(id)}
+            onUnavailable={() => setPlayerMode("web")}
+          />
+        ) : playerMode === "web" ? (
+          <VideoPlayer url={playUrl} hls={kind === "live"} />
+        ) : (
+          <div className="h-full w-full bg-black" />
+        )}
       </div>
 
       {/* Bouton carré en bas de l'écran activé automatiquement */}
@@ -218,7 +262,7 @@ export default function WatchClient({
                     #{idx + 1}
                   </span>
                   <div className="h-8 w-8 flex-shrink-0 overflow-hidden rounded bg-zinc-950 flex items-center justify-center">
-                    <SmartImg src={imgSrc(c.logo)} fallback={c.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
+                    <SmartImg src={c.logo || undefined} fallback={c.name.slice(0, 2).toUpperCase()} className="max-h-full max-w-full object-contain" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-semibold text-white group-hover:text-brand-300">{c.name}</p>

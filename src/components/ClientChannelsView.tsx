@@ -169,7 +169,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            <div className="snot-channel-grid">
               {favoriteChannels.map((c) => (
                 <div key={c.id} onClick={cancelTimer}>
                   <ChannelCard channel={c} isFavorite={favIds.includes(c.id)} />
@@ -193,7 +193,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
               Aucune chaîne n'est disponible pour le moment. Contactez votre administrateur.
             </p>
           ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            <div className="snot-channel-grid">
               {items.map((c) => (
                 <div key={c.id} onClick={cancelTimer}>
                   <ChannelCard channel={c} isFavorite={favIds.includes(c.id)} />

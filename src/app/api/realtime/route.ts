@@ -20,6 +20,7 @@ export async function GET(req: NextRequest) {
       const listener = (event: RealtimeEventPayload) => {
         try {
           // Filtrage par destinataire : Admin reçoit tout, Client reçoit uniquement ce qui le concerne
+          if (event.type === "client_list_update" && user.role !== "admin") return;
           const isForThisUser =
             user.role === "admin" ||
             event.userId === undefined ||

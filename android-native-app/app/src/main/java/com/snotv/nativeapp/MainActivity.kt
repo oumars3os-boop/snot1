@@ -188,15 +188,15 @@ private fun SnotTvApp() {
     LaunchedEffect(Unit) {
         if (role != null) {
             try {
-                val valid = if (role == "admin") service.me().isSuccessful
-                    else service.getChannels().isSuccessful
-                if (!valid) {
+                val check: Response<*> = if (role == "admin") service.me() else service.getChannels()
+                // Seule une réponse 401/403 prouve que la session est invalide. Un réseau lent,
+                // un serveur qui démarre (5xx) ou un délai dépassé ne doivent jamais déconnecter.
+                if (check.code() == 401 || check.code() == 403) {
                     VpsApiClient.clearAuth()
                     role = null
                 }
             } catch (_: Exception) {
-                VpsApiClient.clearAuth()
-                role = null
+                // Erreur réseau : on garde la session.
             }
         }
     }

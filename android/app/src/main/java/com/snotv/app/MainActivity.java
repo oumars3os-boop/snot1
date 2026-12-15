@@ -10,6 +10,8 @@ import android.net.NetworkRequest;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.app.admin.DevicePolicyManager;
 import android.app.role.RoleManager;
 import android.provider.Settings;
@@ -36,6 +38,10 @@ public class MainActivity extends BridgeActivity {
     private ConnectivityManager.NetworkCallback networkCallback;
     private boolean networkCallbackRegistered;
     private boolean kioskConfigured;
+    private static final String HOME_ALIAS = "com.snotv.app.HomeAlias";
+    private static final long BACK_HOLD_RELEASE_MS = 30000;
+    private Runnable backHoldRelease;
+    private boolean backHoldTriggered;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -50,6 +56,8 @@ public class MainActivity extends BridgeActivity {
         connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
         updateNetworkAvailability(isNetworkAvailable());
         registerNetworkCallback();
+        // À chaque lancement (icône, démarrage de l'appareil), le mode launcher est réarmé.
+        setLauncherEnabled(true);
         configureManagedLauncher();
         requestHomeRoleIfNeeded();
 
@@ -64,7 +72,14 @@ public class MainActivity extends BridgeActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-            if (event.getAction() == KeyEvent.ACTION_UP) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                startBackHoldTimer();
+            } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                cancelBackHoldTimer();
+                if (backHoldTriggered) {
+                    backHoldTriggered = false;
+                    return true;
+                }
                 handleBackPressed();
             }
             return true;
@@ -113,6 +128,26 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void flushCookies() {
+        try {
+            CookieManager.getInstance().flush();
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Impossible d'écrire les cookies sur disque.", error);
+        }
+    }
+
+    @Override
+    public void onPause() {
+        flushCookies();
+        super.onPause();
+    }
+
+    @Override
+    public void onStop() {
+        flushCookies();
+        super.onStop();
+    }
+
     public void playVlc(
         String url,
         String sessionId,
@@ -121,6 +156,7 @@ public class MainActivity extends BridgeActivity {
         VlcPlayerManager.ChannelSelectionListener onChannelSelected,
         VlcPlayerManager.PlaybackErrorListener onPlaybackError
     ) {
+        flushCookies();
         vlcPlayerManager.play(url, sessionId, headers, () -> {
             restoreSystemUi();
             onClose.run();
@@ -188,11 +224,89 @@ public class MainActivity extends BridgeActivity {
         if (vlcPlayerManager != null && vlcPlayerManager.isShowing()) {
             vlcPlayerManager.stop();
         }
+        // Comme application d'accueil, on ne quitte jamais l'écran d'accueil avec Retour.
+        if (isDefaultHome()) {
+            return;
+        }
         finish();
+    }
+
+    private boolean isDefaultHome() {
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+            ResolveInfo info = getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+            return info != null && info.activityInfo != null
+                && getPackageName().equals(info.activityInfo.packageName);
+        } catch (RuntimeException error) {
+            return false;
+        }
+    }
+
+    private void setLauncherEnabled(boolean enabled) {
+        try {
+            getPackageManager().setComponentEnabledSetting(
+                new ComponentName(getPackageName(), HOME_ALIAS),
+                enabled
+                    ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            );
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Impossible de changer l'état du mode launcher.", error);
+        }
+    }
+
+    private void startBackHoldTimer() {
+        cancelBackHoldTimer();
+        backHoldTriggered = false;
+        backHoldRelease = () -> {
+            backHoldRelease = null;
+            backHoldTriggered = true;
+            releaseLauncher();
+        };
+        mainHandler.postDelayed(backHoldRelease, BACK_HOLD_RELEASE_MS);
+    }
+
+    private void cancelBackHoldTimer() {
+        if (backHoldRelease != null) {
+            mainHandler.removeCallbacks(backHoldRelease);
+            backHoldRelease = null;
+        }
+    }
+
+    // Retour maintenu 30 s : l'application rend la main à l'autre launcher.
+    private void releaseLauncher() {
+        if (vlcPlayerManager != null && vlcPlayerManager.isShowing()) {
+            vlcPlayerManager.stop();
+        }
+        DevicePolicyManager policy = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+        if (policy != null && policy.isDeviceOwnerApp(getPackageName())) {
+            try {
+                ComponentName admin = new ComponentName(this, KioskDeviceAdminReceiver.class);
+                stopLockTask();
+                policy.clearPackagePersistentPreferredActivities(admin, getPackageName());
+                policy.setLockTaskPackages(admin, new String[0]);
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Libération du mode kiosque incomplète.", error);
+            }
+        }
+        kioskConfigured = false;
+        setLauncherEnabled(false);
+        Toast.makeText(this, "Mode launcher désactivé.", Toast.LENGTH_LONG).show();
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(home);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Impossible d'ouvrir l'autre launcher.", error);
+        }
+        // La prochaine ouverture de l'application repasse par onCreate et réarme le mode launcher.
+        finishAndRemoveTask();
     }
 
     @Override
     public void onDestroy() {
+        cancelBackHoldTimer();
         if (networkCallbackRegistered && connectivityManager != null && networkCallback != null) {
             try {
                 connectivityManager.unregisterNetworkCallback(networkCallback);
@@ -236,7 +350,7 @@ public class MainActivity extends BridgeActivity {
             policy.addPersistentPreferredActivity(
                 admin,
                 homeFilter,
-                new ComponentName(this, MainActivity.class)
+                new ComponentName(getPackageName(), HOME_ALIAS)
             );
             kioskConfigured = true;
         } catch (SecurityException | IllegalArgumentException error) {
@@ -280,7 +394,25 @@ public class MainActivity extends BridgeActivity {
             if (roleManager != null && !roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
                 Toast.makeText(this, "Sélectionnez SNOT comme application d'accueil dans les paramètres.", Toast.LENGTH_LONG).show();
                 openHomeSettings();
+                requestOverlayPermissionIfNeeded();
             }
+        }
+    }
+
+    // Sur Android 10+, le lancement automatique au démarrage exige soit d'être l'application
+    // d'accueil, soit l'autorisation « Afficher par-dessus d'autres applications ».
+    private void requestOverlayPermissionIfNeeded() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M
+            || Settings.canDrawOverlays(this)) {
+            return;
+        }
+        try {
+            startActivity(new Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:" + getPackageName())
+            ));
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Autorisation d'affichage par-dessus les autres applications indisponible.", error);
         }
     }
 

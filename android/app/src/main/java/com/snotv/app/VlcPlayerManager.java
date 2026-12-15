@@ -152,11 +152,12 @@ public class VlcPlayerManager {
     public VlcPlayerManager(Context context) {
         activity = (Activity) context;
         ArrayList<String> options = new ArrayList<>();
-        options.add("--no-drop-late-frames");
-        options.add("--no-skip-frames");
+        // Cache court (3 s) : avec 30 s, aucune image n'apparaissait avant le watchdog de 3 s
+        // et la lecture était relancée en boucle. Les images en retard peuvent être ignorées
+        // pour rester fluide sur les box Android modestes.
         options.add("--rtsp-tcp");
-        options.add("--network-caching=30000");
-        options.add("--live-caching=30000");
+        options.add("--network-caching=3000");
+        options.add("--live-caching=3000");
         libVLC = new LibVLC(context, options);
         createMediaPlayer(0);
     }
@@ -782,6 +783,11 @@ public class VlcPlayerManager {
             }
             return true;
         }
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+            consumedDpadKeys.add(keyCode);
+            zapChannel(keyCode == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : -1);
+            return true;
+        }
         if (drawer != null) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 consumedDpadKeys.add(keyCode);
@@ -798,6 +804,12 @@ public class VlcPlayerManager {
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             consumedDpadKeys.add(keyCode);
             openChannelDrawer();
+            return true;
+        }
+        // Zapping rapide sans afficher la liste : gauche = chaîne précédente, droite = suivante.
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            consumedDpadKeys.add(keyCode);
+            zapChannel(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER
@@ -1088,6 +1100,15 @@ public class VlcPlayerManager {
         if (channelSelectionListener != null) {
             channelSelectionListener.onChannelSelected(channel.id);
         }
+    }
+
+    private void zapChannel(int delta) {
+        if (channels.isEmpty()) {
+            return;
+        }
+        updateSelectedIndex();
+        int next = (selectedChannelIndex + delta + channels.size()) % channels.size();
+        selectChannel(next);
     }
 
     private void updateSelectedIndex() {

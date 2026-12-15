@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
 
       const listener = (event: RealtimeEventPayload) => {
         try {
+          if (event.type === "client_list_update" && user.role !== "admin") return;
           const isForThisUser = user.role === "admin" || event.userId === undefined || event.userId === user.id;
           if (isForThisUser) {
             controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));

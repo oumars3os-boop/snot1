@@ -28,6 +28,16 @@ export default function SessionChecker() {
         // déconnecter l'utilisateur. La restauration n'est tentée que sur 401.
         if (res.status !== 401) return;
 
+        // Un 401 isolé peut venir d'un WebView lent ou d'un cookie pas encore relu :
+        // on revérifie après quelques secondes avant de toucher à la session.
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        if (cancelled) return;
+        const recheck = await fetch("/api/session/check", {
+          credentials: "same-origin",
+          cache: "no-store",
+        }).catch(() => null);
+        if (cancelled || !recheck || recheck.status !== 401) return;
+
         const token = safeStorage.getItem("snot_native_token");
         if (token) {
           const syncRes = await fetch("/api/auth/sync-token", {

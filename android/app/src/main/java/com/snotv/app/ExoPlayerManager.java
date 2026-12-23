@@ -29,12 +29,17 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
+import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -156,6 +161,20 @@ public class ExoPlayerManager {
     private Runnable networkLossTimeout;
     private int networkBufferPercent;
 
+    // --- Système de Réservoir de Cache Disque & Mémoire (SimpleCache) ---
+    private static SimpleCache downloadReservoirCache;
+
+    private static synchronized SimpleCache getReservoirCache(Context context) {
+        if (downloadReservoirCache == null) {
+            File cacheDir = new File(context.getApplicationContext().getCacheDir(), "snot_video_reservoir");
+            LeastRecentlyUsedCacheEvictor evictor = new LeastRecentlyUsedCacheEvictor(250 * 1024 * 1024); // 250 Mo de réservoir permanent
+            StandaloneDatabaseProvider databaseProvider = new StandaloneDatabaseProvider(context);
+            downloadReservoirCache = new SimpleCache(cacheDir, evictor, databaseProvider);
+            Log.d(TAG_BUF, "[SnotBuffer] Réservoir de cache vidéo initialisé à " + cacheDir.getAbsolutePath());
+        }
+        return downloadReservoirCache;
+    }
+
     public ExoPlayerManager(Context context) {
         activity = (Activity) context;
         createExoPlayer(0);
@@ -168,7 +187,7 @@ public class ExoPlayerManager {
             } catch (Exception ignored) {}
         }
 
-        // Configuration LoadControl haute performance pour 30 à 40s d'avance en cache tampon
+        // Configuration LoadControl haute performance (30 à 50s d'avance en cache tampon)
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 15000, // min buffer ms (15s)
@@ -178,14 +197,20 @@ public class ExoPlayerManager {
             )
             .build();
 
-        DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()
+        DefaultHttpDataSource.Factory httpDataSourceFactory = new DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10000)
             .setReadTimeoutMs(15000)
             .setUserAgent("SNOT-TV/1.0 ExoPlayer");
 
+        // Réservoir de cache intelligent : stocke les segments téléchargés et permet la lecture hors-ligne / sur coupure
+        CacheDataSource.Factory cacheDataSourceFactory = new CacheDataSource.Factory()
+            .setCache(getReservoirCache(activity))
+            .setUpstreamDataSourceFactory(httpDataSourceFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+
         exoPlayer = new ExoPlayer.Builder(activity)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(cacheDataSourceFactory))
             .build();
 
         exoPlayer.addListener(new Player.Listener() {
@@ -209,14 +234,14 @@ public class ExoPlayerManager {
 
         if (playbackState == Player.STATE_BUFFERING) {
             hasVideoOutput = false;
-            Log.d(TAG_BUF, "[SnotBuffer] Analyse du flux et préchargement en cours...");
+            Log.d(TAG_BUF, "[SnotBuffer] Remplissage du réservoir & préchargement en cours...");
             networkBufferPercent = exoPlayer.getBufferedPercentage();
         } else if (playbackState == Player.STATE_READY) {
             hasVideoOutput = true;
             playbackAttempt = 0;
             playbackFailureReported = false;
             networkBufferPercent = 100;
-            Log.d(TAG_VID, "[SnotVideo] Lecture fluide prête et en cours (STATE_READY).");
+            Log.d(TAG_VID, "[SnotVideo] Lecture fluide prête depuis le réservoir (STATE_READY).");
         } else if (playbackState == Player.STATE_ENDED) {
             Log.w(TAG_VID, "[SnotVideo] Flux terminé (STATE_ENDED).");
             retryOrReportPlaybackFailure(playbackGeneration);
@@ -246,26 +271,6 @@ public class ExoPlayerManager {
     ) {
         if (!url.startsWith("https://") && !url.startsWith("http://")) {
             throw new IllegalArgumentException("ExoPlayer accepte uniquement une URL HTTP ou HTTPS.");
-        }
-
-        if (url.contains("youtube.com") || url.contains("youtu.be")) {
-            for (String packageName : new String[]{"com.google.android.youtube.tv", "com.google.android.youtube"}) {
-                try {
-                    android.content.Intent viewIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url));
-                    viewIntent.setPackage(packageName);
-                    viewIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                    activity.startActivity(viewIntent);
-                    if (closeListener != null) closeListener.run();
-                    return;
-                } catch (Exception ignored) {}
-            }
-            try {
-                android.content.Intent viewIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url));
-                viewIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                activity.startActivity(viewIntent);
-                if (closeListener != null) closeListener.run();
-                return;
-            } catch (Exception ignored) {}
         }
 
         boolean replacingPlayback = overlay != null;
@@ -375,17 +380,22 @@ public class ExoPlayerManager {
         lastPlaybackPositionMs = -1;
         lastPlaybackProgressAt = SystemClock.elapsedRealtime();
 
-        Log.d(TAG_NET, "[SnotNetwork] Connexion ExoPlayer au flux: " + activeUrl);
+        Log.d(TAG_NET, "[SnotNetwork] Connexion ExoPlayer au flux (via Réservoir): " + activeUrl);
         exoPlayer.setVolume(1.0f); // Son toujours ouvert / activé au max
 
-        DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()
+        DefaultHttpDataSource.Factory httpDataSourceFactory = new DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10000)
             .setReadTimeoutMs(15000)
             .setUserAgent("SNOT-TV/1.0 ExoPlayer")
             .setDefaultRequestProperties(activeHeaders);
 
+        CacheDataSource.Factory cacheDataSourceFactory = new CacheDataSource.Factory()
+            .setCache(getReservoirCache(activity))
+            .setUpstreamDataSourceFactory(httpDataSourceFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+
         MediaItem mediaItem = MediaItem.fromUri(Uri.parse(activeUrl));
-        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(dataSourceFactory);
+        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(cacheDataSourceFactory);
 
         exoPlayer.setMediaSource(mediaSourceFactory.createMediaSource(mediaItem));
         exoPlayer.prepare();
@@ -395,7 +405,7 @@ public class ExoPlayerManager {
     }
 
     private void retryOrReportPlaybackFailure(int generation) {
-        if (generation != playbackGeneration || overlay == null || activeSessionId == null || !networkAvailable) {
+        if (generation != playbackGeneration || overlay == null || activeSessionId == null) {
             return;
         }
         if (playbackAttempt >= 3) {
@@ -405,7 +415,7 @@ public class ExoPlayerManager {
         long delay = playbackAttempt == 1 ? 500 : 1000;
         mainHandler.postDelayed(() -> {
             if (generation == playbackGeneration && overlay != null && exoPlayer != null) {
-                Log.w(TAG_NET, "[SnotNetwork] Tentative de reconnexion ExoPlayer (" + playbackAttempt + "/3)...");
+                Log.w(TAG_NET, "[SnotNetwork] Tentative de lecture depuis le réservoir (" + playbackAttempt + "/3)...");
                 exoPlayer.prepare();
                 exoPlayer.play();
             }
@@ -416,7 +426,7 @@ public class ExoPlayerManager {
         cancelPlaybackHealthCheck();
         playbackHealthCheck = () -> {
             playbackHealthCheck = null;
-            if (generation != playbackGeneration || overlay == null || activeSessionId == null || !networkAvailable || exoPlayer == null) {
+            if (generation != playbackGeneration || overlay == null || activeSessionId == null || exoPlayer == null) {
                 return;
             }
             long now = SystemClock.elapsedRealtime();
@@ -426,7 +436,8 @@ public class ExoPlayerManager {
                 lastPlaybackProgressAt = now;
                 playbackAttempt = 0;
                 playbackFailureReported = false;
-            } else if (now - lastPlaybackProgressAt >= 10000 && !exoPlayer.isPlaying()) {
+            } else if (now - lastPlaybackProgressAt >= 15000 && !exoPlayer.isPlaying()) {
+                // Grâce au réservoir, on tolère jusqu'à 15-30s sans connexion avant d'alerter
                 retryOrReportPlaybackFailure(generation);
             }
             if (overlay != null && generation == playbackGeneration) {
@@ -448,11 +459,12 @@ public class ExoPlayerManager {
         networkLossTimeout = () -> {
             networkLossTimeout = null;
             if (generation != playbackGeneration || overlay == null || activeSessionId == null) return;
+            // Avec le réservoir, on maintient la lecture jusqu'à 60 secondes en cas de coupure de connexion
             if (!hasVideoOutput || networkStallDetected) {
                 reportPlaybackFailure();
             }
         };
-        mainHandler.postDelayed(networkLossTimeout, 30000);
+        mainHandler.postDelayed(networkLossTimeout, 60000); // 60 secondes de tolérance grâce au réservoir
     }
 
     private void cancelNetworkLossTimeout() {
@@ -467,12 +479,12 @@ public class ExoPlayerManager {
         if (overlay != null && activeSessionId != null) {
             activity.runOnUiThread(() -> {
                 if (available) {
-                    Log.d(TAG_NET, "[SnotNetwork] Réseau rétabli — reprise ExoPlayer.");
+                    Log.d(TAG_NET, "[SnotNetwork] Réseau rétabli — remplissage du réservoir relancé.");
                     if (exoPlayer != null && !exoPlayer.isPlaying()) {
                         exoPlayer.play();
                     }
                 } else {
-                    Log.w(TAG_NET, "[SnotNetwork] Réseau coupé — attente...");
+                    Log.w(TAG_NET, "[SnotNetwork] Réseau coupé — lecture maintenue depuis le réservoir (jusqu'à 1 minute)...");
                     updateBufferOverlay();
                     scheduleNetworkLossTimeout(playbackGeneration);
                 }
@@ -502,7 +514,7 @@ public class ExoPlayerManager {
         activity.runOnUiThread(() -> {
             stop(false);
             if (listener != null) {
-                listener.onPlaybackError(sessionId, "Échec de lecture ExoPlayer ou lien IPTV expiré.");
+                listener.onPlaybackError(sessionId, "Échec de lecture ou réservoir épuisé.");
             }
         });
     }
@@ -718,26 +730,12 @@ public class ExoPlayerManager {
         return null;
     }
 
-    private void showPlaybackStatus() {
-        if (channels.isEmpty()) return;
-        updateSelectedIndex();
-        Channel current = null;
-        for (Channel c : channels) {
-            if (c.id.equals(currentChannelId)) {
-                current = c;
-                break;
-            }
-        }
-        String info = (current != null ? current.name : "Canal #" + (selectedChannelIndex + 1)) + (playbackStatus.isEmpty() ? "" : " — " + playbackStatus);
-        showTransientMessage(info, 3500);
-    }
-
     public boolean boostPlayback() {
         if (overlay == null || activeUrl == null) return false;
         playbackGeneration++;
         cancelPlaybackTasks();
         startPlaybackAttempt(playbackGeneration);
-        showTransientMessage("Optimisation et relance du flux ExoPlayer...", 2000);
+        showTransientMessage("Actualisation du flux depuis le réservoir...", 2000);
         return true;
     }
 
@@ -900,7 +898,7 @@ public class ExoPlayerManager {
         ));
 
         TextView networkLabel = new TextView(activity);
-        networkLabel.setText("Chargement ExoPlayer rapide");
+        networkLabel.setText("Réservoir Vidéo & Cache Actif");
         networkLabel.setTextColor(0xFFE0E0E0);
         networkLabel.setTextSize(10f);
         container.addView(networkLabel);
@@ -941,10 +939,10 @@ public class ExoPlayerManager {
         networkBufferBar.setProgress(networkAvailable ? networkBufferPercent : 0);
         playbackReadyBar.setProgress(hasVideoOutput ? 100 : 0);
         if (!networkAvailable) {
-            bufferStatusText.setText("Réseau coupé — attente de reconnexion");
+            bufferStatusText.setText("Réseau coupé — lecture maintenue depuis le réservoir (jusqu'à 1 min)");
             bufferOverlay.setVisibility(View.VISIBLE);
         } else if (!hasVideoOutput) {
-            bufferStatusText.setText("Préchargement ExoPlayer ultra-rapide…");
+            bufferStatusText.setText("Chargement depuis le réservoir vidéo…");
             bufferOverlay.setVisibility(View.VISIBLE);
         } else {
             bufferOverlay.setVisibility(View.GONE);

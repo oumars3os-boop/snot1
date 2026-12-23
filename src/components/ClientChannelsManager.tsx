@@ -436,21 +436,12 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
                 className="w-full h-full object-contain"
               />
             )}
-            <div className="absolute top-4 right-4 flex items-center gap-2">
-              <button
-                onClick={() => void SystemYouTube.launch({ url: modalUrl })}
-                className="rounded-full bg-red-600/90 border border-red-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 shadow"
-                title="Lancer l'application YouTube Système"
-              >
-                ▶️ YouTube System
-              </button>
-              <button
-                onClick={() => setModalUrl(null)}
-                className="rounded-full bg-zinc-900/80 border border-zinc-700 px-4 py-2 text-sm font-bold text-white hover:bg-zinc-800 shadow"
-              >
-                ✕ Fermer
-              </button>
-            </div>
+            <button
+              onClick={() => setModalUrl(null)}
+              className="absolute top-4 right-4 rounded-full bg-zinc-900/80 border border-zinc-700 px-4 py-2 text-sm font-bold text-white hover:bg-zinc-800 shadow"
+            >
+              ✕ Fermer
+            </button>
           </div>
         </div>
       )}

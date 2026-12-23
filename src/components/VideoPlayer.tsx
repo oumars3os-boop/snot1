@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Capacitor } from "@capacitor/core";
-import { isYouTubeUrl, getYouTubeEmbedUrl, SystemYouTube } from "@/lib/systemYouTube";
+import { isYouTubeUrl, getYouTubeEmbedUrl } from "@/lib/systemYouTube";
 
 export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: string; poster?: string; hls?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -11,18 +10,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
 
   const isYouTube = isYouTubeUrl(url);
   const embedUrl = isYouTube ? getYouTubeEmbedUrl(url) : null;
-
-  async function launchInSystemYouTube() {
-    if (Capacitor.isNativePlatform()) {
-      try {
-        await SystemYouTube.launch({ url });
-      } catch (err) {
-        console.error("Impossible de lancer l'application YouTube système", err);
-      }
-    } else {
-      window.open(url, "_blank");
-    }
-  }
 
   useEffect(() => {
     if (isYouTube) {
@@ -136,16 +123,8 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
           className="w-full h-full border-0 bg-black"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
           allowFullScreen
-          title="Lecteur YouTube Système"
+          title="Lecteur Vidéo YouTube"
         />
-        <div className="absolute top-4 right-4 z-40 flex items-center gap-2">
-          <button
-            onClick={launchInSystemYouTube}
-            className="flex items-center gap-2 rounded-xl border border-red-500/60 bg-red-600/90 px-4 py-2 text-xs font-bold text-white shadow-xl backdrop-blur-md hover:bg-red-700 focus:outline-none focus:ring-4 focus:ring-red-400"
-          >
-            ▶️ Lancer dans l'app YouTube système
-          </button>
-        </div>
       </div>
     );
   }
@@ -163,15 +142,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
         preload="auto"
         className="w-full h-full object-contain bg-black"
       />
-      <div className="absolute top-4 right-4 z-40 flex items-center gap-2">
-        <button
-          onClick={launchInSystemYouTube}
-          className="flex items-center gap-2 rounded-xl border border-red-500/50 bg-zinc-900/90 px-3 py-1.5 text-xs font-bold text-white shadow-xl backdrop-blur-md hover:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-red-500"
-          title="Basculer la vidéo vers l'application YouTube système"
-        >
-          ▶️ Ouvrir avec YouTube
-        </button>
-      </div>
       {loading && !error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/80 gap-3 pointer-events-none">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>

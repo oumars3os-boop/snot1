@@ -42,8 +42,7 @@ export default function WatchClient({
   try { currentId = encodedId ? decodeURIComponent(encodedId) : ""; } catch {}
   const currentIndex = channels.findIndex((channel) => channel.id === currentId);
 
-  // L'URL de lecture est re-signée (donc différente) à chaque rendu serveur, par exemple lors d'un
-  // router.refresh(). On la fige pour la chaîne en cours afin de ne jamais relancer la lecture.
+  // L'URL de lecture est re-signée à chaque rendu serveur. On la fige pour la chaîne en cours.
   const stableUrlRef = useRef<{ key: string; url: string } | null>(null);
   const urlKey = [title, prevId, nextId, backHref, kind, ext].join("|");
   if (!stableUrlRef.current || stableUrlRef.current.key !== urlKey) {
@@ -77,19 +76,6 @@ export default function WatchClient({
       setPlayerMode(canUseNativeVlc() ? "vlc" : "web");
     }
   }, [playUrl]);
-
-  async function launchInSystemYouTube() {
-    if (Capacitor.isNativePlatform()) {
-      try {
-        await SystemYouTube.launch({ url: playUrl });
-        showOsd("▶️ Lancement du flux sur l'application YouTube système...");
-      } catch (err) {
-        showOsd("⚠️ L'application YouTube système n'est pas disponible.");
-      }
-    } else {
-      window.open(playUrl, "_blank");
-    }
-  }
 
   const vlcChannels = useMemo<VlcChannel[]>(
     () =>
@@ -243,24 +229,14 @@ export default function WatchClient({
         )}
       </div>
 
-      {/* Boutons d'action en bas de l'écran */}
-      <div className="absolute bottom-5 right-5 z-[70] flex items-center gap-3">
-        <button
-          onClick={launchInSystemYouTube}
-          className="flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-red-500/60 bg-red-600/90 px-4 py-3 text-sm font-extrabold text-white shadow-2xl hover:bg-red-700 focus:outline-none focus:ring-4 focus:ring-red-400"
-          title="Lancer cette chaîne vidéo avec le système YouTube"
-        >
-          ▶️ YOUTUBE
-        </button>
-
-        <button
-          onClick={() => setShowOverlay((prev) => !prev)}
-          className="flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-brand-400/60 bg-zinc-950/95 px-4 py-3 text-sm font-extrabold text-white shadow-2xl hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500"
-          title="Liste des chaînes (Décodeur)"
-        >
-          📺 CHAÎNES
-        </button>
-      </div>
+      {/* Bouton carré en bas de l'écran activé automatiquement */}
+      <button
+        onClick={() => setShowOverlay((prev) => !prev)}
+        className="absolute bottom-5 right-5 z-[70] flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-brand-400/60 bg-zinc-950/95 px-4 py-3 text-sm font-extrabold text-white shadow-2xl hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500"
+        title="Liste des chaînes (Décodeur)"
+      >
+        📺 CHAÎNES
+      </button>
 
       {osdMsg && (
         <div className="absolute top-8 left-8 z-50 rounded-2xl border border-brand-500/50 bg-zinc-950/90 px-6 py-4 text-lg font-bold text-white shadow-2xl backdrop-blur-md">

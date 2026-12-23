@@ -4,17 +4,7 @@
     <option name="autoReloadType" value="NONE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="">
-      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/RAPPORT-CORRECTION-LAUNCHER.txt" beforeDir="false" afterPath="$PROJECT_DIR$/RAPPORT-CORRECTION-LAUNCHER.txt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/android-native-app/app/src/main/java/com/snotv/nativeapp/ExoPlayerView.kt" beforeDir="false" afterPath="$PROJECT_DIR$/android-native-app/app/src/main/java/com/snotv/nativeapp/ExoPlayerView.kt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/android-native-app/app/src/main/java/com/snotv/nativeapp/MainActivity.kt" beforeDir="false" afterPath="$PROJECT_DIR$/android-native-app/app/src/main/java/com/snotv/nativeapp/MainActivity.kt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/ChannelCard.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ChannelCard.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/ClientChannelsView.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ClientChannelsView.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/VideoPlayer.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/VideoPlayer.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/WatchClient.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/WatchClient.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/tsconfig.tsbuildinfo" beforeDir="false" afterPath="$PROJECT_DIR$/tsconfig.tsbuildinfo" afterDir="false" />
-    </list>
+    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="" />
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -107,7 +97,7 @@
       <list>
         <HostState>
           <option name="agentId" value="android-studio-agent-v2" />
-          <option name="conversationId" value="650099dc-886d-4659-9be3-105e4edcc268" />
+          <option name="conversationId" value="207eec14-8062-4301-8e05-2ada92a56840" />
           <option name="hostId" value="TOOL_WINDOW" />
         </HostState>
       </list>

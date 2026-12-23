@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
 import { createPlaylist, deletePlaylist, listPlaylistsWithCounts } from "@/lib/db";
 import { syncPlaylist } from "@/lib/syncPlaylist";
+import { categorizeAndCreateFrenchGroup } from "@/lib/mistralAi";
 
 export const maxDuration = 300; // la synchronisation d'un gros catalogue peut prendre plus d'une minute
 
@@ -15,7 +16,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
+  const admin = await getAdminUser();
+  if (!admin) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
   try {
     const body = await req.json().catch(() => ({}));
     const type = String(body.type ?? "");
@@ -35,6 +37,7 @@ export async function POST(req: NextRequest) {
     });
     try {
       const stats = await syncPlaylist(p); // synchronise immédiatement le catalogue
+      void categorizeAndCreateFrenchGroup(admin.id).catch((err) => console.error("Mistral AI background error:", err));
       return NextResponse.json({ ok: true, id: p.id, stats });
     } catch (e: any) {
       await deletePlaylist(p.id); // pas de playlist vide si la synchronisation échoue

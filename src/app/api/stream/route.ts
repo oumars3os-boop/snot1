@@ -4,6 +4,15 @@ import { signTarget, verifyTarget, type StreamAccess } from "@/lib/stream";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
+function maskUrl(url: string): string {
+  try {
+    const p = new URL(url);
+    return `${p.protocol}//${p.host}/[MASQUÉ_CREDENTIALS]`;
+  } catch {
+    return "[URL_MASQUÉE]";
+  }
+}
+
 function isManifest(target: string, contentType: string | null): boolean {
   if ((contentType ?? "").toLowerCase().includes("mpegurl")) return true;
   try {
@@ -33,9 +42,6 @@ function rewriteManifest(text: string, base: string, access: StreamAccess): stri
 }
 
 async function fetchUpstream(target: string, range: string | null, signal: AbortSignal): Promise<Response> {
-  // Requête transparente : ne forge pas de MAC, d'adresse IP, de cookie
-  // ni l'identité d'une autre application. Les droits viennent des identifiants
-  // et URL fournis légitimement par le fournisseur.
   const headers: Record<string, string> = {
     "User-Agent": "SNOT-TV/1.0",
     "Accept": "application/vnd.apple.mpegurl, application/x-mpegURL, video/*, */*;q=0.8",
@@ -73,10 +79,15 @@ export async function GET(req: NextRequest) {
     sp.get("jti"),
     sp.get("ath")
   );
-  if (!verification) return NextResponse.json({ error: "Lien de lecture invalide ou expiré" }, { status: 403 });
+  if (!verification) {
+    return NextResponse.json({ error: "Lien de lecture invalide ou expiré" }, { status: 403 });
+  }
 
   const target = verification.url;
   const access = verification.access;
+
+  // Journalisation sécurisée sans exposer les identifiants amont en clair
+  console.log(`[SnotStream] Requête proxy validée pour l'utilisateur #${access.userId} vers cible: ${maskUrl(target)}`);
 
   const range = req.headers.get("range");
   let upstream: Response;

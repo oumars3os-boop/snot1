@@ -51,9 +51,36 @@ export default function PlaylistsManager() {
     await load();
   }
 
+  async function runAiSort() {
+    setBusy(true); setError(null); setInfo("🤖 Mistral AI analyse et trie les chaînes françaises et africaines...");
+    const res = await fetch("/api/admin/ai-sort", { method: "POST" }).catch(() => null);
+    const data = await res?.json().catch(() => ({}));
+    setBusy(false);
+    if (!res || !res.ok) {
+      setInfo(null);
+      setError(data?.error ?? "Échec du tri IA Mistral");
+    } else {
+      setInfo(`✨ Tri IA Mistral réussi : ${data.frenchCount} chaînes françaises et ${data.africanCount} chaînes africaines triées et rangées dans les dossiers admin !`);
+    }
+    await load();
+  }
+
   const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-brand-500";
   return (
     <div className="space-y-6">
+      {/* Panneau de contrôle IA Mistral */}
+      <div className="rounded-xl border border-brand-500/40 bg-zinc-900 p-4 space-y-2">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-bold text-brand-400">🤖 Intelligence Artificielle Mistral (Web & Natif)</h2>
+            <p className="text-xs text-zinc-400">Trie et priorise automatiquement les chaînes françaises et africaines en arrière-plan.</p>
+          </div>
+          <button disabled={busy} onClick={runAiSort} className="rounded-lg bg-brand-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-500 disabled:opacity-50 cursor-pointer">
+            {busy ? "Analyse IA…" : "✨ Lancer le tri IA Mistral"}
+          </button>
+        </div>
+      </div>
+
       <form onSubmit={add} className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
         <div className="flex gap-2">
           {(["api", "url", "text"] as const).map((t) => (
@@ -76,7 +103,7 @@ export default function PlaylistsManager() {
         {form.type === "url" && <input className={input} placeholder="https://…/liste.m3u" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />}
         {form.type === "text" && <textarea className={input} rows={5} placeholder="#EXTINF:…" value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} />}
         {error && <p className="text-sm text-red-400">{error}</p>}
-        {info && <p className="text-sm text-emerald-400">{info}</p>}
+        {info && <p className="text-sm text-emerald-400 font-medium">{info}</p>}
         <button disabled={busy} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
           {busy ? "Synchronisation…" : "Ajouter et synchroniser"}
         </button>

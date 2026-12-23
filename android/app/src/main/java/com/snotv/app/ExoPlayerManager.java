@@ -187,20 +187,21 @@ public class ExoPlayerManager {
             } catch (Exception ignored) {}
         }
 
-        // Configuration LoadControl haute performance (30 à 50s d'avance en cache tampon)
+        // Configuration LoadControl Turbo Vitesse max (jusqu'à 120s d'avance, démarrage instantané en 1.5s)
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15000, // min buffer ms (15s)
-                50000, // max buffer ms (~40-50s ahead)
-                2500,  // buffer for playback ms
-                5000   // buffer for playback after rebuffer ms
+                10000,   // min buffer ms
+                120000,  // max buffer ms (jusqu'à 2 minutes d'avance dans le réservoir)
+                1500,    // buffer for playback ms (démarrage ultra-rapide en 1.5s)
+                3000     // buffer for playback after rebuffer ms
             )
+            .setTargetBufferBytes(100 * 1024 * 1024) // 100 Mo de buffer cible pour vitesse maximale
             .build();
 
         DefaultHttpDataSource.Factory httpDataSourceFactory = new DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(10000)
-            .setReadTimeoutMs(15000)
-            .setUserAgent("SNOT-TV/1.0 ExoPlayer");
+            .setConnectTimeoutMs(8000)
+            .setReadTimeoutMs(12000)
+            .setUserAgent("SNOT-TV/1.0 ExoPlayer Turbo");
 
         // Réservoir de cache intelligent : stocke les segments téléchargés et permet la lecture hors-ligne / sur coupure
         CacheDataSource.Factory cacheDataSourceFactory = new CacheDataSource.Factory()

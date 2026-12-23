@@ -1,12 +1,13 @@
 {
   "appId": "com.snotv.app",
-  "appName": "Mes programme tv",
+  "appName": "SNOTV",
   "webDir": "public",
   "server": {
-    "url": "https://snot1-production.up.railway.app",
-    "cleartext": false,
+    "url": "http://135.126.194.109:3000",
+    "cleartext": true,
     "allowNavigation": [
-      "snot1-production.up.railway.app"
+      "135.126.194.109",
+      "*.snot.tv"
     ]
   },
   "android": {

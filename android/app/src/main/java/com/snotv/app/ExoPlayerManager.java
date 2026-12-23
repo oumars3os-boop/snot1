@@ -248,6 +248,26 @@ public class ExoPlayerManager {
             throw new IllegalArgumentException("ExoPlayer accepte uniquement une URL HTTP ou HTTPS.");
         }
 
+        if (url.contains("youtube.com") || url.contains("youtu.be")) {
+            for (String packageName : new String[]{"com.google.android.youtube.tv", "com.google.android.youtube"}) {
+                try {
+                    android.content.Intent viewIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url));
+                    viewIntent.setPackage(packageName);
+                    viewIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(viewIntent);
+                    if (closeListener != null) closeListener.run();
+                    return;
+                } catch (Exception ignored) {}
+            }
+            try {
+                android.content.Intent viewIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url));
+                viewIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(viewIntent);
+                if (closeListener != null) closeListener.run();
+                return;
+            } catch (Exception ignored) {}
+        }
+
         boolean replacingPlayback = overlay != null;
         cancelPlaybackTasks();
         if (replacingPlayback) {

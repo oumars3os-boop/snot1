@@ -107,6 +107,7 @@ export default function ChannelCard({ channel, isFavorite = true }: { channel: C
         onTouchStart={startHold}
         onTouchEnd={stopHold}
         onContextMenu={(e) => e.preventDefault()}
+        data-tv-channel-card="true"
         className="group relative flex flex-col rounded-xl border border-zinc-800 bg-zinc-900/90 p-2 transition-all duration-200 hover:border-brand-500 hover:bg-zinc-800/80 focus:outline-none focus:ring-4 focus:ring-brand-500 focus:border-brand-500 focus:scale-105 select-none overflow-hidden"
       >
         <div

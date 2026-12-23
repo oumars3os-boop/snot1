@@ -39,6 +39,46 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
     }
   }
 
+  // Navigation D-pad/clavier : déplacement spatial entre les cartes, sans exiger
+  // un clic souris préalable. Enter ouvre la chaîne actuellement focalisée.
+  useEffect(() => {
+    const onRemoteKey = (event: KeyboardEvent) => {
+      if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-tv-channel-card="true"]'))
+        .filter((el) => el.getClientRects().length > 0);
+      if (!cards.length) return;
+      event.preventDefault();
+      const current = document.activeElement as HTMLElement | null;
+      let index = cards.indexOf(current?.closest<HTMLElement>('[data-tv-channel-card="true"]') ?? current!);
+      if (index < 0) index = 0;
+      const currentRect = cards[index].getBoundingClientRect();
+      const direction = event.key;
+      const candidates = cards.map((el, i) => ({ el, i, r: el.getBoundingClientRect() }))
+        .filter(({ i, r }) => i !== index && (
+          direction === "ArrowRight" ? r.left >= currentRect.right - 2 :
+          direction === "ArrowLeft" ? r.right <= currentRect.left + 2 :
+          direction === "ArrowDown" ? r.top >= currentRect.bottom - 2 :
+          r.bottom <= currentRect.top + 2
+        ));
+      candidates.sort((a, b) => {
+        const primary = direction === "ArrowLeft" || direction === "ArrowRight"
+          ? Math.abs(a.r.left - currentRect.left) - Math.abs(b.r.left - currentRect.left)
+          : Math.abs(a.r.top - currentRect.top) - Math.abs(b.r.top - currentRect.top);
+        const cross = direction === "ArrowLeft" || direction === "ArrowRight"
+          ? Math.abs(a.r.top - currentRect.top) - Math.abs(b.r.top - currentRect.top)
+          : Math.abs(a.r.left - currentRect.left) - Math.abs(b.r.left - currentRect.left);
+        return primary || cross;
+      });
+      const next = candidates[0]?.el;
+      if (next) { next.focus(); next.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+      else if (!current || !current.matches('[data-tv-channel-card="true"]')) cards[0].focus();
+    };
+    window.addEventListener("keydown", onRemoteKey, { capture: true });
+    return () => window.removeEventListener("keydown", onRemoteKey, { capture: true });
+  }, [tab, items.length, favIds.length]);
+
   useEffect(() => {
     void loadFavs();
     const handleUpdate = (e: Event) => {

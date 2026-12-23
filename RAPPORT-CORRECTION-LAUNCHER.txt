@@ -3,7 +3,8 @@ SNOT TV — correction du système Android Launcher
 Base : archive snot1-main.zip fournie dans la conversation.
 
 Corrections apportées :
-- La demande de choix de l'application d'accueil n'est plus relancée à chaque ouverture de SNOT TV.
+- La demande de choix de l'application d'accueil n'est proposée qu'une fois.
+- L'application ne réactive plus automatiquement l'alias HOME après une désactivation explicite (y compris après redémarrage).
 - Sur Android 10 et versions ultérieures, SNOT demande le rôle HOME une seule fois et informe l'utilisateur si le choix est refusé.
 - Sur Android 5.1 à 9, SNOT ouvre les paramètres d'accueil une seule fois ; si cet écran n'existe pas sur la box, il retombe sur les paramètres Android généraux.
 - Les filtres MAIN/LAUNCHER/LEANBACK_LAUNCHER et HOME/DEFAULT sont conservés : l'application reste découvrable par les lanceurs habituels et peut être sélectionnée comme écran d'accueil.
@@ -18,3 +19,10 @@ Limites importantes vérifiées dans le projet :
 Fichiers modifiés :
 - android/app/src/main/java/com/snotv/app/MainActivity.java
 - android/app/src/main/AndroidManifest.xml (commentaire explicatif uniquement)
+
+
+Note sur la mémoire tampon et le préchargement :
+- Le client natif ExoPlayer configure un tampon maximal de 120 secondes (cible haute, non garantie : le flux, le débit et les ressources disponibles déterminent la quantité réellement mise en mémoire).
+- Le client Web demande jusqu'à 120 secondes au moteur HLS lorsqu'il utilise hls.js/VHS ; les navigateurs peuvent limiter ce tampon.
+- Le lecteur VLC conserve un cache live de 15 secondes pour éviter les délais importants au démarrage et au zapping. Un tampon fixe de 2 minutes n'est pas adapté à tous les flux IPTV live.
+- Aucun texte de progression ne doit être interprété comme une mesure des minutes réellement téléchargées.

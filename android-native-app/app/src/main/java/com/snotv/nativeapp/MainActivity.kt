@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -55,6 +56,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import coil.compose.AsyncImage
 import com.snotv.nativeapp.ApiMessage
 import com.snotv.nativeapp.ChannelDto
@@ -134,6 +138,7 @@ private fun SnotTvApp() {
     var clientChannels by remember { mutableStateOf<List<ChannelDto>>(emptyList()) }
     var assignedUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedStream by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var autoStartedLive by remember { mutableStateOf(false) }
     var liveChannelId by remember { mutableStateOf<String?>(null) }
     var showAddPlaylist by remember { mutableStateOf(false) }
     var showAddClient by remember { mutableStateOf(false) }
@@ -214,7 +219,8 @@ private fun SnotTvApp() {
                     else {
                         val availableChannels = res.body()?.channels.orEmpty()
                         channels = availableChannels
-                        if (role == "client" && selectedStream == null && availableChannels.isNotEmpty()) {
+                        if (role == "client" && !autoStartedLive && selectedStream == null && availableChannels.isNotEmpty()) {
+                            autoStartedLive = true
                             var favoriteLoadError: String? = null
                             val favoriteIds = try {
                                 val fav = service.getFavorites()
@@ -326,6 +332,7 @@ private fun SnotTvApp() {
         role = null
         selectedStream = null
         selectedClient = null
+        autoStartedLive = false
     }
 
     if (selectedStream != null) {
@@ -813,13 +820,55 @@ private fun ClientDecoderScreen(
 ) {
     var showFavoritesOnly by remember { mutableStateOf(false) }
     var showChannelPanel by remember { mutableStateOf(true) }
+    var selectedRow by remember(selectedChannelId) {
+        mutableStateOf(channels.indexOfFirst { it.id == selectedChannelId }.coerceAtLeast(0))
+    }
+    val listState = rememberLazyListState()
+    val panelScope = rememberCoroutineScope()
     val visibleChannels = if (showFavoritesOnly) {
         channels.filter { it.id in favorites }
     } else {
         channels
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.nativeKeyEvent.keyCode) {
+                    android.view.KeyEvent.KEYCODE_CHANNEL_UP, android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (channels.isNotEmpty()) onChannelSelected(channels[(channels.indexOfFirst { it.id == selectedChannelId }.coerceAtLeast(0) + 1) % channels.size])
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_CHANNEL_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (channels.isNotEmpty()) onChannelSelected(channels[(channels.indexOfFirst { it.id == selectedChannelId }.let { if (it < 0) 0 else it - 1 } + channels.size) % channels.size])
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_BACK -> { onExit(); true }
+                    android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                        showChannelPanel = true
+                        if (visibleChannels.isNotEmpty()) {
+                            selectedRow = (selectedRow - 1).coerceAtLeast(0)
+                            panelScope.launch { listState.animateScrollToItem(selectedRow) }
+                        }
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        showChannelPanel = true
+                        if (visibleChannels.isNotEmpty()) {
+                            selectedRow = (selectedRow + 1).coerceAtMost(visibleChannels.lastIndex)
+                            panelScope.launch { listState.animateScrollToItem(selectedRow) }
+                        }
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> {
+                        visibleChannels.getOrNull(selectedRow)?.let(onChannelSelected)
+                        true
+                    }
+                    else -> false
+                }
+            }
+    ) {
         ExoPlayerView(streamUrl = streamUrl, title = title, onBack = onExit)
         if (showChannelPanel) {
             Column(
@@ -864,17 +913,18 @@ private fun ClientDecoderScreen(
                 }
             }
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(visibleChannels, key = { it.id }) { channel ->
                     Surface(
                         onClick = { onChannelSelected(channel) },
-                        color = if (channel.id == selectedChannelId) accent.copy(alpha = 0.35f) else panel,
+                        color = if (visibleChannels.indexOf(channel) == selectedRow || channel.id == selectedChannelId) accent.copy(alpha = 0.35f) else panel,
                         shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(
                             1.dp,
-                            if (channel.id == selectedChannelId) accent else Color(0xFF303645)
+                            if (visibleChannels.indexOf(channel) == selectedRow || channel.id == selectedChannelId) accent else Color(0xFF303645)
                         )
                     ) {
                         Row(

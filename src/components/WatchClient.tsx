@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
+import { Capacitor } from "@capacitor/core";
 import VideoPlayer from "./VideoPlayer";
 import NativeVlcPlayer, { canUseNativeVlc, type VlcChannel } from "./NativeVlcPlayer";
 import type { ChannelLite } from "@/lib/catalog";
 import SmartImg from "./SmartImg";
 import { parseTvKeyEvent } from "@/lib/tvRemote";
+import { SystemYouTube, isYouTubeUrl } from "@/lib/systemYouTube";
 
 export default function WatchClient({
   url, title, kind, ext, prevId, nextId, backHref,
@@ -19,8 +21,8 @@ export default function WatchClient({
   const [showOverlay, setShowOverlay] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [osdMsg, setOsdMsg] = useState<string | null>(null);
-  // "pending" : on décide côté client (évite de démarrer video.js puis de basculer).
-  // "vlc"     : application Android -> lecteur VLC intégré. "web" : navigateur -> video.js.
+  // "pending" : on décide côté client.
+  // "vlc"     : application Android -> lecteur VLC/ExoPlayer. "web" : navigateur / embed.
   const [playerMode, setPlayerMode] = useState<"pending" | "vlc" | "web">("pending");
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -43,7 +45,6 @@ export default function WatchClient({
   // L'URL de lecture est re-signée (donc différente) à chaque rendu serveur, par exemple lors d'un
   // router.refresh(). On la fige pour la chaîne en cours afin de ne jamais relancer la lecture.
   const stableUrlRef = useRef<{ key: string; url: string } | null>(null);
-  // Clé construite uniquement à partir des props (window.location peut être en retard d'un rendu).
   const urlKey = [title, prevId, nextId, backHref, kind, ext].join("|");
   if (!stableUrlRef.current || stableUrlRef.current.key !== urlKey) {
     stableUrlRef.current = { key: urlKey, url };
@@ -67,8 +68,28 @@ export default function WatchClient({
   }, [loadChannels]);
 
   useEffect(() => {
-    setPlayerMode(canUseNativeVlc() ? "vlc" : "web");
-  }, []);
+    if (isYouTubeUrl(playUrl) && Capacitor.isNativePlatform()) {
+      void SystemYouTube.launch({ url: playUrl }).catch(() => {
+        setPlayerMode(canUseNativeVlc() ? "vlc" : "web");
+      });
+      setPlayerMode("web");
+    } else {
+      setPlayerMode(canUseNativeVlc() ? "vlc" : "web");
+    }
+  }, [playUrl]);
+
+  async function launchInSystemYouTube() {
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await SystemYouTube.launch({ url: playUrl });
+        showOsd("▶️ Lancement du flux sur l'application YouTube système...");
+      } catch (err) {
+        showOsd("⚠️ L'application YouTube système n'est pas disponible.");
+      }
+    } else {
+      window.open(playUrl, "_blank");
+    }
+  }
 
   const vlcChannels = useMemo<VlcChannel[]>(
     () =>
@@ -136,6 +157,7 @@ export default function WatchClient({
       }
 
       if (action === "BACK") {
+        e.preventDefault();
         if (showOverlay) {
           setShowOverlay(false);
         } else {
@@ -144,7 +166,17 @@ export default function WatchClient({
         return;
       }
 
-      // Flèches HAUT et BAS : Affichage de la liste avec logos et sélection
+      if (action === "CH_UP") {
+        e.preventDefault();
+        zap(1);
+        return;
+      }
+      if (action === "CH_DOWN") {
+        e.preventDefault();
+        zap(-1);
+        return;
+      }
+
       if (action === "UP" || action === "DOWN") {
         e.preventDefault();
         if (!showOverlay) {
@@ -156,7 +188,6 @@ export default function WatchClient({
         return;
       }
 
-      // Flèches GAUCHE et DROITE : Zapping rapide sans afficher la liste
       if (action === "LEFT") {
         e.preventDefault();
         zap(-1);
@@ -180,6 +211,7 @@ export default function WatchClient({
       }
 
       if (action === "INFO") {
+        e.preventDefault();
         showOsd(`📺 ${title}`, 3000);
         return;
       }
@@ -211,14 +243,24 @@ export default function WatchClient({
         )}
       </div>
 
-      {/* Bouton carré en bas de l'écran activé automatiquement */}
-      <button
-        onClick={() => setShowOverlay((prev) => !prev)}
-        className="absolute bottom-5 right-5 z-[70] flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-brand-400/60 bg-zinc-950/95 px-4 py-3 text-sm font-extrabold text-white shadow-2xl hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500"
-        title="Liste des chaînes (Décodeur)"
-      >
-        📺 CHAÎNES
-      </button>
+      {/* Boutons d'action en bas de l'écran */}
+      <div className="absolute bottom-5 right-5 z-[70] flex items-center gap-3">
+        <button
+          onClick={launchInSystemYouTube}
+          className="flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-red-500/60 bg-red-600/90 px-4 py-3 text-sm font-extrabold text-white shadow-2xl hover:bg-red-700 focus:outline-none focus:ring-4 focus:ring-red-400"
+          title="Lancer cette chaîne vidéo avec le système YouTube"
+        >
+          ▶️ YOUTUBE
+        </button>
+
+        <button
+          onClick={() => setShowOverlay((prev) => !prev)}
+          className="flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-brand-400/60 bg-zinc-950/95 px-4 py-3 text-sm font-extrabold text-white shadow-2xl hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500"
+          title="Liste des chaînes (Décodeur)"
+        >
+          📺 CHAÎNES
+        </button>
+      </div>
 
       {osdMsg && (
         <div className="absolute top-8 left-8 z-50 rounded-2xl border border-brand-500/50 bg-zinc-950/90 px-6 py-4 text-lg font-bold text-white shadow-2xl backdrop-blur-md">
@@ -226,7 +268,7 @@ export default function WatchClient({
         </div>
       )}
 
-      {/* Liste des chaînes (Flèches Haut/Bas + Touche OK pour valider) */}
+      {/* Liste des chaînes */}
       {showOverlay && (
         <div className="absolute inset-y-0 right-0 z-[60] flex w-[min(88vw,22rem)] flex-col border-l border-zinc-700 bg-zinc-950/98 p-4 shadow-2xl backdrop-blur-md transition-all">
           <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">

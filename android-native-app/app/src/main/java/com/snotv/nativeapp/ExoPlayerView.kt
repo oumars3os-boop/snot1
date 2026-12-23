@@ -1,6 +1,7 @@
 package com.snotv.nativeapp
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -24,6 +25,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.ui.PlayerView
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -42,8 +45,38 @@ fun ExoPlayerView(
         onBack()
     }
 
+    LaunchedEffect(streamUrl) {
+        if (streamUrl.contains("youtube.com") || streamUrl.contains("youtu.be")) {
+            for (pkg in arrayOf("com.google.android.youtube.tv", "com.google.android.youtube")) {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(streamUrl)).apply {
+                        setPackage(pkg)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    return@LaunchedEffect
+                } catch (_: Exception) {}
+            }
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(streamUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {}
+        }
+    }
+
     val exoPlayer = remember(context, streamUrl) {
-        ExoPlayer.Builder(context).build().apply {
+        val loadControl: LoadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000,   // démarrer sans attendre plusieurs minutes
+                120_000,  // plafond de tampon cible : jusqu'à 2 minutes
+                2_500,
+                5_000
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        ExoPlayer.Builder(context).setLoadControl(loadControl).build().apply {
             val dataSourceFactory = OkHttpDataSource.Factory(ProxyManager.buildOkHttpClient())
                 .setUserAgent(Config.DESKTOP_UA)
 
@@ -72,7 +105,7 @@ fun ExoPlayerView(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(exoPlayer) {
         onDispose {
             exoPlayer.release()
         }

@@ -114,12 +114,14 @@ export function verifyImage(u: string | null, s: string | null): string | null {
   return /^https?:\/\//i.test(u) ? u : null;
 }
 
-// Les chaînes Xtream sont stockées en .ts (flux continu, illisible dans un navigateur) : on lit leur version HLS (.m3u8).
+// Interdiction des flux MP4/MKV bruts : conversion systématique vers HLS (.m3u8) pour compatibilité universelle.
 export function toPlaybackUrl(url: string, kind: string): string {
-  if (kind !== "live") return url;
+  if (kind !== "live") {
+    return url.replace(/\.(mp4|mkv|avi|wmv|flv)(\?.*)?$/i, ".m3u8");
+  }
   if (/\/live\/[^/]+\/[^/]+\/[^/]+\.ts(\?.*)?$/.test(url)) return url.replace(/\.ts(\?.*)?$/, ".m3u8");
   if (/^https?:\/\/[^/]+\/[^/]+\/[^/]+\/\d+$/.test(url)) return `${url}.m3u8`; // style http://host:port/user/pass/12345
-  return url;
+  return url.replace(/\.(mp4|mkv|avi|wmv|flv)(\?.*)?$/i, ".m3u8");
 }
 
 // Les flux passent par le serveur applicatif sauf désactivation explicite.

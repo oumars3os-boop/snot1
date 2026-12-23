@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, useRef } from "react";
 import Link from "next/link";
 import { formatPhone } from "@/lib/phone";
 import { normalizeChannelList } from "@/lib/channel-response";
+import { isYouTubeUrl, getYouTubeEmbedUrl, SystemYouTube } from "@/lib/systemYouTube";
 
 type ChannelRow = ReturnType<typeof normalizeChannelList>[number];
 type ChannelPack = { id: number; name: string; channels: string[] };
@@ -418,19 +419,38 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
       {modalUrl && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 p-4">
           <div className="relative w-full max-w-4xl aspect-video bg-black rounded-2xl overflow-hidden border border-zinc-800 shadow-2xl">
-            <video
-              ref={modalVideoRef}
-              autoPlay
-              controls
-              playsInline
-              className="w-full h-full object-contain"
-            />
-            <button
-              onClick={() => setModalUrl(null)}
-              className="absolute top-4 right-4 rounded-full bg-zinc-900/80 border border-zinc-700 px-4 py-2 text-sm font-bold text-white hover:bg-zinc-800"
-            >
-              ✕ Fermer
-            </button>
+            {isYouTubeUrl(modalUrl) ? (
+              <iframe
+                src={getYouTubeEmbedUrl(modalUrl) ?? modalUrl}
+                className="w-full h-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+                title="Aperçu vidéo YouTube"
+              />
+            ) : (
+              <video
+                ref={modalVideoRef}
+                autoPlay
+                controls
+                playsInline
+                className="w-full h-full object-contain"
+              />
+            )}
+            <div className="absolute top-4 right-4 flex items-center gap-2">
+              <button
+                onClick={() => void SystemYouTube.launch({ url: modalUrl })}
+                className="rounded-full bg-red-600/90 border border-red-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 shadow"
+                title="Lancer l'application YouTube Système"
+              >
+                ▶️ YouTube System
+              </button>
+              <button
+                onClick={() => setModalUrl(null)}
+                className="rounded-full bg-zinc-900/80 border border-zinc-700 px-4 py-2 text-sm font-bold text-white hover:bg-zinc-800 shadow"
+              >
+                ✕ Fermer
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -603,18 +623,26 @@ function ChannelPreviewTile({
       {/* Miniature Vidéo Muette (Autoplay) */}
       <div
         className="relative w-full aspect-video bg-black cursor-pointer group"
-        onClick={() => ticketUrl && onExpand(ticketUrl)}
+        onClick={() => (ticketUrl || channel.url) && onExpand(ticketUrl || channel.url)}
         title="Cliquer pour agrandir avec le son"
       >
-        <video
-          ref={videoRef}
-          muted
-          autoPlay
-          playsInline
-          {...({ "webkit-playsinline": "true" } as Record<string, string>)}
-          className="w-full h-full object-cover pointer-events-none"
-        />
-        {status !== "online" && (
+        {isYouTubeUrl(channel.url) || isYouTubeUrl(ticketUrl) ? (
+          <iframe
+            src={getYouTubeEmbedUrl(channel.url) || getYouTubeEmbedUrl(ticketUrl) || undefined}
+            className="w-full h-full border-0 pointer-events-none"
+            title={channel.name}
+          />
+        ) : (
+          <video
+            ref={videoRef}
+            muted
+            autoPlay
+            playsInline
+            {...({ "webkit-playsinline": "true" } as Record<string, string>)}
+            className="w-full h-full object-cover pointer-events-none"
+          />
+        )}
+        {status !== "online" && !isYouTubeUrl(channel.url) && !isYouTubeUrl(ticketUrl) && (
           <div className="absolute inset-0 flex items-center justify-center bg-zinc-950">
             {channel.logo && !logoFailed
               ? <img src={channel.logo} alt="" onError={() => setLogoFailed(true)} className="h-full w-full object-contain p-8" />

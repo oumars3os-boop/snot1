@@ -38,7 +38,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/proxy-video/maintenance.mp4",
-        destination: "http://195.128.27.161/video/Maintenance2024.mp4",
+        destination: "/api/maintenance-video",
       },
     ];
   },

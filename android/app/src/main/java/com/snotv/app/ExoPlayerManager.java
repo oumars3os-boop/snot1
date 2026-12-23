@@ -376,6 +376,7 @@ public class ExoPlayerManager {
         lastPlaybackProgressAt = SystemClock.elapsedRealtime();
 
         Log.d(TAG_NET, "[SnotNetwork] Connexion ExoPlayer au flux: " + activeUrl);
+        exoPlayer.setVolume(1.0f); // Son toujours ouvert / activé au max
 
         DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10000)
@@ -668,9 +669,8 @@ public class ExoPlayerManager {
             || keyCode == KeyEvent.KEYCODE_ENTER
             || keyCode == KeyEvent.KEYCODE_INFO
             || keyCode == KeyEvent.KEYCODE_GUIDE) {
-            consumedDpadKeys.add(keyCode);
-            showPlaybackStatus();
-            return true;
+            // Désactivé en plein écran : aucun message ou action imposée à l'utilisateur sur OK
+            return false;
         }
         return false;
     }

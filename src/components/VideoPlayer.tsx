@@ -1,16 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
+import videojs from "video.js";
+import "video.js/dist/video-js.css";
 import { isYouTubeUrl, getYouTubeEmbedUrl } from "@/lib/systemYouTube";
 
-// @ts-ignore
-declare module "mpegts.js";
-
 export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: string; poster?: string; hls?: boolean }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playerRef = useRef<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [channelStatus, setChannelStatus] = useState<string>("Connexion au flux...");
 
   const isYouTube = isYouTubeUrl(url);
   const embedUrl = isYouTube ? getYouTubeEmbedUrl(url) : null;
@@ -23,7 +22,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
     }
   }, []);
 
-  // Gestion de la télécommande TV (D-Pad : Retour pour quitter, OK pour info/pause)
+  // Gestion de la télécommande TV (D-Pad : Retour pour quitter)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.key === "Backspace" || e.keyCode === 8 || e.keyCode === 27) {
@@ -42,169 +41,111 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
       return;
     }
 
-    const video = videoRef.current;
-    if (!video || !url) return;
+    const videoElement = videoRef.current;
+    if (!videoElement || !url) return;
 
     setLoading(true);
     setError(null);
-    setChannelStatus("Analyse et initialisation du flux (Réserve 60s)...");
 
-    video.muted = false;
-    video.volume = 1.0;
+    const lowerUrl = url.toLowerCase();
+    const isM3u8 = isHls || lowerUrl.includes(".m3u8");
+    const isMp4 = lowerUrl.includes(".mp4");
 
-    let hlsInstance: any = null;
-    let mpegtsPlayer: any = null;
-    let cancelled = false;
+    const mimeType = isM3u8
+      ? "application/x-mpegURL"
+      : isMp4
+      ? "video/mp4"
+      : "application/x-mpegURL";
 
-    const initPlayer = async () => {
-      const lowerUrl = url.toLowerCase();
-      const isTsStream = lowerUrl.includes(".ts") || lowerUrl.includes("type=ts");
-      const isM3u8Stream = isHls || lowerUrl.includes(".m3u8");
-
-      try {
-        if (isTsStream) {
-          // MPEG-TS avec mpegts.js
-          // @ts-ignore
-          const mpegts = (await import("mpegts.js")).default;
-          if (cancelled) return;
-          if (mpegts.getFeatureList().mseLivePlayback) {
-            const player = mpegts.createPlayer({
-              type: 'ts',
-              isLive: true,
-              url: url,
-            }, {
-              enableWorker: true,
-              stashInitialSize: 1024 * 512,
-              liveBufferLatencyChasing: true,
-            });
-            mpegtsPlayer = player;
-            player.attachMediaElement(video);
-            player.load();
-            player.play().then(() => {
-              setLoading(false);
-              setChannelStatus("Lecture fluide en cours");
-            }).catch(() => {
-              video.muted = true;
-              video.play().then(() => setLoading(false)).catch(() => {});
-            });
-
-            player.on(mpegts.Events.ERROR, (eventType: string, errorDetail: string) => {
-              console.warn("[SnotVideo] Erreur MPEG-TS:", eventType, errorDetail);
-              setError("Chaîne hors service ou flux MPEG-TS inaccessible.");
-              setLoading(false);
-            });
-            return;
-          }
-        }
-
-        if (isM3u8Stream) {
-          // HLS avec hls.js (Réserve tampon visant 60s)
-          const { default: Hls } = await import("hls.js");
-          if (cancelled) return;
-
-          if (Hls.isSupported()) {
-            const hls = new Hls({
-              enableWorker: true,
-              lowLatencyMode: false,
-              maxBufferLength: 60,          // Réserve visant 60s d'avance anti-coupure
-              maxMaxBufferLength: 120,
-              backBufferLength: 30,
-              maxBufferSize: 64 * 1000 * 1000,
-              liveSyncDurationCount: 3,
-              fragLoadingTimeOut: 12000,
-              manifestLoadingTimeOut: 10000,
-              levelLoadingTimeOut: 10000,
-            });
-            hlsInstance = hls;
-
-            hls.loadSource(url);
-            hls.attachMedia(video);
-
-            hls.on(Hls.Events.MANIFEST_PARSED, () => {
-              setLoading(false);
-              setChannelStatus("Lecture en direct (Tampon 60s actif)");
-              video.play().catch(() => {
-                video.muted = true;
-                video.play().catch(() => {});
-              });
-            });
-
-            hls.on(Hls.Events.FRAG_LOADED, () => {
-              setLoading(false);
-            });
-
-            hls.on(Hls.Events.ERROR, (_event: unknown, data: any) => {
-              if (cancelled || !data?.fatal) return;
-              if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-                console.warn("[SnotNetwork] Erreur réseau, reconnexion automatique HLS...");
-                hls.startLoad();
-                return;
-              }
-              if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-                hls.recoverMediaError();
-                return;
-              }
-              setError("Chaîne hors service ou lien IPTV expiré.");
-              setLoading(false);
-            });
-            return;
-          }
-        }
-
-        // MP4 ou balise HTML5 native
-        video.src = url;
-        video.load();
-        video.play().then(() => {
-          setLoading(false);
-          setChannelStatus("Lecture vidéo native");
-        }).catch(() => {
-          video.muted = true;
-          video.play().then(() => setLoading(false)).catch(() => setLoading(false));
-        });
-
-      } catch (err: any) {
-        console.error("[SnotVideo] Erreur d'initialisation du lecteur :", err);
-        setError("Impossible de décoder ce flux. Chaîne potentiellement hors service.");
-        setLoading(false);
-      }
+    const playerOptions: any = {
+      autoplay: true,
+      controls: true,
+      responsive: true,
+      fluid: false,
+      preload: "auto",
+      poster: poster,
+      sources: [
+        {
+          src: url,
+          type: mimeType,
+        },
+      ],
+      html5: {
+        vhs: {
+          overrideNative: true,
+          enableLowInitialPlaylist: true,
+          smoothQualityChange: true,
+          maxBufferLength: 60,
+          maxMaxBufferLength: 120,
+        },
+        nativeAudioTracks: false,
+        nativeVideoTracks: false,
+      },
     };
 
-    void initPlayer();
+    if (playerRef.current) {
+      try {
+        playerRef.current.dispose();
+      } catch {}
+      playerRef.current = null;
+    }
 
-    const onPlaying = () => {
+    const player = videojs(videoElement, playerOptions, function(this: any) {
+      const p = this;
+      if (!p) return;
+      try {
+        p.volume(1.0);
+        p.muted(false);
+
+        const playPromise = p.play();
+        if (playPromise !== undefined && typeof playPromise.then === "function") {
+          playPromise
+            .then(() => {
+              setLoading(false);
+            })
+            .catch(() => {
+              try {
+                p.muted(true);
+                p.play().catch(() => {});
+              } catch {}
+            });
+        }
+      } catch {}
+    });
+
+    playerRef.current = player;
+
+    player.on("playing", () => {
       setLoading(false);
       setError(null);
-    };
-    const onWaiting = () => {
-      setLoading(true);
-      setChannelStatus("Reconnexion / Rebuffering en cours...");
-    };
-    const onError = () => {
-      setError("Cette chaîne est actuellement hors service ou injoignable.");
-      setLoading(false);
-    };
+    });
 
-    video.addEventListener("playing", onPlaying);
-    video.addEventListener("waiting", onWaiting);
-    video.addEventListener("error", onError);
+    player.on("waiting", () => {
+      setLoading(true);
+    });
+
+    player.on("error", () => {
+      let msg = "Erreur de lecture du flux dans le WebView.";
+      try {
+        const playerError = player.error();
+        if (playerError && playerError.message) {
+          msg = playerError.message;
+        }
+      } catch {}
+      console.warn("[VideoJS] Erreur de lecture du flux:", msg);
+      setError("Chaîne hors service ou flux M3U8/MP4 inaccessible dans le WebView.");
+      setLoading(false);
+    });
 
     return () => {
-      cancelled = true;
-      video.removeEventListener("playing", onPlaying);
-      video.removeEventListener("waiting", onWaiting);
-      video.removeEventListener("error", onError);
-      hlsInstance?.destroy();
-      if (mpegtsPlayer) {
-        mpegtsPlayer.pause();
-        mpegtsPlayer.unload();
-        mpegtsPlayer.detachMediaElement();
-        mpegtsPlayer.destroy();
+      if (playerRef.current) {
+        try {
+          playerRef.current.dispose();
+        } catch {}
+        playerRef.current = null;
       }
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
     };
-  }, [url, isHls, isYouTube]);
+  }, [url, isHls, isYouTube, poster]);
 
   if (isYouTube && embedUrl) {
     return (
@@ -228,7 +169,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
 
   return (
     <div className="fixed inset-0 z-50 bg-black flex items-center justify-center overflow-hidden w-screen h-screen select-none">
-      {/* Contrôles / Sélecteur Télécommande TV toujours accessibles */}
+      {/* Barre supérieure d'information et bouton de retour */}
       <div className="absolute top-4 left-4 right-4 z-40 flex items-center justify-between pointer-events-none">
         <button
           onClick={handleBack}
@@ -238,27 +179,24 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
         </button>
         <div className="pointer-events-auto rounded-xl bg-zinc-900/95 border border-zinc-700 px-4 py-2 text-xs font-semibold text-zinc-300 shadow-lg backdrop-blur flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          <span>Réservoir Anti-Coupure (60s) · {channelStatus}</span>
+          <span>Lecteur Video.js (HLS & MP4 WebView)</span>
         </div>
       </div>
 
-      <video
-        ref={videoRef}
-        controls
-        autoPlay
-        playsInline
-        // @ts-ignore
-        webkit-playsinline="true"
-        poster={poster}
-        preload="auto"
-        className="w-full h-full object-contain bg-black"
-      />
+      <div data-vjs-player className="w-full h-full flex items-center justify-center bg-black">
+        <video
+          ref={videoRef}
+          className="video-js vjs-big-play-centered w-full h-full object-contain"
+          playsInline
+          // @ts-ignore
+          webkit-playsinline="true"
+        />
+      </div>
 
       {loading && !error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/85 gap-3 pointer-events-none">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
-          <p className="text-sm font-semibold text-zinc-200 animate-pulse">Préchargement du réservoir 60s & initialisation du flux…</p>
-          <p className="text-xs text-zinc-400">En direct, un tampon de 60s sécurise la lecture contre les coupures (ajoute ~60s de décalage de latence).</p>
+          <p className="text-sm font-semibold text-zinc-200 animate-pulse">Chargement Video.js (Flux HLS / MP4)…</p>
         </div>
       )}
 

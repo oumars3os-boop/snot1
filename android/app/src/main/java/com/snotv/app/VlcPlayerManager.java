@@ -152,7 +152,7 @@ public class VlcPlayerManager {
     public VlcPlayerManager(Context context) {
         activity = (Activity) context;
         ArrayList<String> options = new ArrayList<>();
-        options.add("--network-caching=5000");
+        options.add("--network-caching=1500");
         options.add("--http-reconnect");
         options.add("--drop-late-frames");
         options.add("--skip-frames");
@@ -304,9 +304,12 @@ public class VlcPlayerManager {
         });
         player.attachViews(videoLayout, null, false, false);
 
-        Media media = new Media(libVLC, Uri.parse(activeUrl));
+        Uri uri = Uri.parse(activeUrl);
+        // VLC lit le direct en .ts, format d'origine du fournisseur.
+        if ("/api/stream".equals(uri.getPath())) uri = uri.buildUpon().appendQueryParameter("f", "ts").build();
+        Media media = new Media(libVLC, uri);
         media.setHWDecoderEnabled(true, false);
-        media.addOption(":network-caching=5000");
+        media.addOption(":network-caching=1500");
         String userAgent = activeHeaders.get("useragent");
         if (userAgent != null) media.addOption(":http-user-agent=" + userAgent);
         String referer = activeHeaders.get("referer");

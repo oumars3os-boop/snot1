@@ -44,8 +44,23 @@ function maskUrl(url: string): string {
   }
 }
 
+// Lecteurs VLC (f=ts) : le direct est demandé dans son format d'origine (.ts).
+function liveTsVariant(target: string): string | null {
+  try {
+    const url = new URL(target);
+    if (!/^(\/live)?\/[^/]+\/[^/]+\/\d+\.m3u8$/i.test(url.pathname)) return null;
+    url.pathname = url.pathname.replace(/\.m3u8$/i, ".ts");
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 function isManifest(target: string, contentType: string | null): boolean {
-  if ((contentType ?? "").toLowerCase().includes("mpegurl")) return true;
+  const type = (contentType ?? "").toLowerCase();
+  if (type.includes("mpegurl")) return true;
+  // Une vidéo continue lue comme un texte ne finit jamais : chargement sans fin.
+  if (type.startsWith("video/")) return false;
   try {
     return new URL(target).pathname.toLowerCase().endsWith(".m3u8");
   } catch {
@@ -74,7 +89,7 @@ function rewriteManifest(text: string, base: string, access: StreamAccess): stri
 
 async function fetchUpstream(target: string, range: string | null, signal: AbortSignal): Promise<Response> {
   const headers: Record<string, string> = {
-    "User-Agent": "SNOT-TV/1.0",
+    "User-Agent": "VLC/3.0.20 LibVLC/3.0.20",
     "Accept": "application/vnd.apple.mpegurl, application/x-mpegURL, video/*, */*;q=0.8",
     "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
     "Accept-Encoding": "identity",
@@ -126,7 +141,13 @@ export async function GET(req: NextRequest) {
   const range = req.headers.get("range");
   let upstream: Response;
   try {
-    upstream = await fetchUpstream(target, range, req.signal);
+    const ts = sp.get("f") === "ts" ? liveTsVariant(target) : null;
+    upstream = await fetchUpstream(ts ?? target, range, req.signal);
+    // Pas de version .ts chez ce fournisseur : on reprend l'adresse .m3u8.
+    if (ts && !upstream.ok) {
+      await upstream.body?.cancel();
+      upstream = await fetchUpstream(target, range, req.signal);
+    }
   } catch {
     return NextResponse.json({ error: "Flux injoignable" }, { status: 502 });
   }
@@ -154,7 +175,7 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const headers = new Headers({ "Cache-Control": "private, max-age=10", ...corsHeaders });
+  const headers = new Headers({ "Cache-Control": "private, no-store, no-transform", ...corsHeaders });
   for (const h of ["content-type", "content-range", "accept-ranges"]) {
     const v = upstream.headers.get(h);
     if (v) headers.set(h, v);

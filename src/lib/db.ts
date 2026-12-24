@@ -17,13 +17,15 @@ type Stmt = { text: string; args: any[] };
 const PG_RE = /^postgres(ql)?:\/\//i;
 
 function dbUrl(): string {
-  const url =
+  const url = (
     process.env.POSTGRES_URL ||
     process.env.DATABASE_URL ||
     process.env.LIBSQL_URL ||
     process.env.TURSO_DATABASE_URL ||
-    "";
-  if (url) return url.trim();
+    ""
+  ).replace(/^["']|["']$/g, "").trim();
+
+  if (url) return url;
   if (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID) {
     throw new Error(
       "Aucune base distante configurée sur Railway. Ajoutez POSTGRES_URL ou TURSO_DATABASE_URL + TURSO_AUTH_TOKEN dans les variables Railway."
@@ -39,6 +41,12 @@ function dbUrl(): string {
 
 export function databaseDiagnostic(error: unknown): { code: string; message: string } {
   const detail = error instanceof Error ? error.message : String(error);
+  if (/400|SERVER_ERROR.*400|Server returned HTTP status 400/i.test(detail)) {
+    return {
+      code: "TURSO_BAD_REQUEST_400",
+      message: "La base distante Turso/libSQL renvoie une erreur HTTP 400 Bad Request. Vérifiez que TURSO_DATABASE_URL et TURSO_AUTH_TOKEN sont valides et ne contiennent pas de guillemets ou d'espaces superflus.",
+    };
+  }
   if (/jeton Turso manquant|TURSO_AUTH_TOKEN.*(?:missing|required|not set)/i.test(detail)) {
     return {
       code: "TURSO_TOKEN_MISSING",
@@ -78,7 +86,7 @@ function isPg(): boolean {
 function libsql(): LibsqlClient {
   if (!g.__snotLibsql) {
     const url = dbUrl();
-    const authToken = (process.env.LIBSQL_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || "").trim();
+    const authToken = (process.env.LIBSQL_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || "").replace(/^["']|["']$/g, "").trim();
     if (/^libsql:\/\//i.test(url) && !authToken) {
       throw new Error("Jeton Turso manquant : configurez TURSO_AUTH_TOKEN côté serveur. Ne l'intégrez pas à l'application Android.");
     }

@@ -2,7 +2,7 @@ package com.snotv.app
 
 object Config {
     // URL du site à charger (VPS direct)
-    const val DEFAULT_SITE_URL = "http://135.126.194.109:3000/"
+    const val DEFAULT_SITE_URL = "https://snot1-production.up.railway.app/" // adresse 2 fermée : http://135.126.194.109:3000/
 
     // ====== PROXY VPS ======
     const val PROXY_ENABLED = false

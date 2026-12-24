@@ -42,6 +42,8 @@ export default function ClientHomeDashboard() {
       if (count <= 0) {
         if (timerRef.current) clearInterval(timerRef.current);
         setCountdown(null);
+        // Lancement automatique une seule fois : sinon Retour renvoie aussitôt vers la TV.
+        try { sessionStorage.setItem("snot_returned_menu", "true"); } catch {}
         router.push("/live");
       } else {
         setCountdown(count);

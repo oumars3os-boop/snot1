@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { SERVERS } from "@/lib/servers";
+import { SERVERS, SINGLE_ADDRESS } from "@/lib/servers";
 
 interface Playlist {
   id: number; name: string; type: string; url: string | null; server: string | null;
@@ -120,10 +120,12 @@ export default function PlaylistsManager() {
           ))}
         </div>
         <input className={input} placeholder="Nom (optionnel)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        {!SINGLE_ADDRESS && (
         <select className={input} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })}>
           <option value="">Les deux adresses</option>
           {SERVERS.map((s) => <option key={s.url} value={s.url}>{s.label}</option>)}
         </select>
+        )}
         {form.type === "api" && (
           <>
             <input className={input} placeholder="Serveur (http://host:port)" value={form.server} onChange={(e) => setForm({ ...form, server: e.target.value })} />
@@ -151,10 +153,12 @@ export default function PlaylistsManager() {
                 {p.type} · {p.channelCount} chaînes · {p.movieCount} films · {p.seriesCount} séries
               </p>
             </div>
+            {!SINGLE_ADDRESS && (
             <select aria-label="Adresse de la playlist" value={p.address ?? ""} onChange={(e) => assign(p.id, e.target.value)} className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs">
               <option value="">Les deux</option>
               {SERVERS.map((s) => <option key={s.url} value={s.url}>{s.label}</option>)}
             </select>
+            )}
             <button disabled={busy} onClick={() => refresh(p.id)} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">Rafraîchir</button>
             <button onClick={() => remove(p.id)} className="rounded-lg border border-red-900 px-3 py-1.5 text-xs text-red-400 hover:bg-red-950">Supprimer</button>
           </div>

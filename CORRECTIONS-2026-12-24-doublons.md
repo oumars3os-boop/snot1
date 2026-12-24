@@ -22,3 +22,22 @@
 - « Automatique » (l'adresse du compte), VPS ou Railway.
 - Un choix manuel reste sur l'appareil et passe avant l'adresse du compte.
 - Nécessite un nouvel APK. Pas disponible dans l'application TV native.
+
+## Liste des chaînes
+- Se ferme seule 3 secondes après le dernier appui ; OK la ferme tout de suite.
+
+## Bouton Retour
+- Le compte à rebours de l'accueil ne se lance plus qu'une fois : Retour n'est plus renvoyé vers la TV.
+- Retour remonte : lecture -> liste (films, séries) ou accueil (chaînes) ; rubriques -> accueil.
+
+## Adresse 2 fermée
+- Seule l’adresse 1 (Railway) est utilisée ; l’adresse 2 est masquée, pas supprimée.
+- Les pages ouvertes par l’adresse 2 sont renvoyées vers l’adresse 1.
+- Les adresses enregistrées sur les comptes sont conservées.
+- Installer les nouveaux APK.
+
+## Blocages de vidéo
+- Réserve plus grande avant l’affichage (démarrage un peu plus long).
+- Image figée environ 10 s : reconnexion, puis autre version de la même chaîne (5 essais au plus).
+- Les blocages venant du fournisseur ou d’Internet ne peuvent pas tous être évités.
+- Non compilé et non testé sur appareil.

@@ -891,6 +891,7 @@ public class VlcPlayerManager {
             return true;
         }
         if (drawer != null) {
+            scheduleDrawerClose();
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 return false;
             }
@@ -898,6 +899,7 @@ public class VlcPlayerManager {
                 consumedDpadKeys.add(keyCode);
                 int pos = channelList != null ? channelList.getSelectedItemPosition() : selectedChannelIndex;
                 if (pos == ListView.INVALID_POSITION) pos = selectedChannelIndex;
+                closeChannelDrawer();
                 selectChannel(pos);
                 return true;
             }
@@ -981,6 +983,16 @@ public class VlcPlayerManager {
         showTransientMessage(info, 3500);
     }
 
+    // La liste se ferme seule 3 secondes après le dernier appui.
+    private final Runnable drawerTimeout = () -> {
+        closeChannelDrawer();
+    };
+
+    private void scheduleDrawerClose() {
+        mainHandler.removeCallbacks(drawerTimeout);
+        mainHandler.postDelayed(drawerTimeout, 3000);
+    }
+
     private void openChannelDrawer() {
         if (overlay == null || drawer != null) {
             return;
@@ -1024,7 +1036,10 @@ public class VlcPlayerManager {
             @Override
             public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
-        channelList.setOnItemClickListener((parent, view, position, id) -> selectChannel(position));
+        channelList.setOnItemClickListener((parent, view, position, id) -> {
+            closeChannelDrawer();
+            selectChannel(position);
+        });
         content.addView(channelList, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             0,
@@ -1065,6 +1080,11 @@ public class VlcPlayerManager {
             drawerParams
         ));
         drawer.bringToFront();
+        scheduleDrawerClose();
+        channelList.setOnTouchListener((view, event) -> {
+            scheduleDrawerClose();
+            return false;
+        });
 
         if (channels.isEmpty()) {
             channelList.setFocusable(false);
@@ -1092,6 +1112,7 @@ public class VlcPlayerManager {
     }
 
     private void closeChannelDrawer() {
+        mainHandler.removeCallbacks(drawerTimeout);
         if (drawer == null) {
             return;
         }

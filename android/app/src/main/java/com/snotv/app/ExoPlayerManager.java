@@ -189,10 +189,10 @@ public class ExoPlayerManager {
         // Configuration LoadControl Turbo Vitesse max (jusqu'à 120s d'avance, démarrage instantané en 1.5s)
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                10000,   // min buffer ms
-                120000,  // max buffer ms (jusqu'à 2 minutes d'avance dans le réservoir)
-                1500,    // buffer for playback ms (démarrage ultra-rapide en 1.5s)
-                3000     // buffer for playback after rebuffer ms
+                30000,   // réserve visée
+                120000,  // réserve maximale
+                4000,    // avant d'afficher l'image
+                8000     // après un blocage : on reprend avec assez d'avance
             )
             .setTargetBufferBytes(100 * 1024 * 1024) // 100 Mo de buffer cible pour vitesse maximale
             .build();
@@ -292,6 +292,7 @@ public class ExoPlayerManager {
             playbackStatus = nextPlaybackStatus;
         }
 
+        if (statusOverlay != null) statusOverlay.setVisibility(View.GONE);
         playbackAttempt = 0;
         playbackFailureReported = false;
         hasVideoOutput = false;
@@ -405,8 +406,9 @@ public class ExoPlayerManager {
                     : cacheDataSourceFactory.createDataSource());
             exoPlayer.setMediaSource(hlsFactory.createMediaSource(MediaItem.fromUri(uri)));
         } else {
+            // Sans cache : un direct relu depuis le cache rejoue l'ancien début puis se fige.
             exoPlayer.setMediaSource(
-                new DefaultMediaSourceFactory(cacheDataSourceFactory).createMediaSource(MediaItem.fromUri(uri)));
+                new DefaultMediaSourceFactory(httpDataSourceFactory).createMediaSource(MediaItem.fromUri(uri)));
         }
         exoPlayer.prepare();
         exoPlayer.play();
@@ -418,7 +420,7 @@ public class ExoPlayerManager {
         if (generation != playbackGeneration || overlay == null || activeSessionId == null) {
             return;
         }
-        if (playbackAttempt >= 3) {
+        if (playbackAttempt >= 2) {
             reportPlaybackFailure();
             return;
         }
@@ -426,7 +428,9 @@ public class ExoPlayerManager {
         mainHandler.postDelayed(() -> {
             if (generation == playbackGeneration && overlay != null && exoPlayer != null) {
                 Log.w(TAG_NET, "[SnotNetwork] Tentative de lecture depuis le réservoir (" + playbackAttempt + "/3)...");
-                exoPlayer.seekToDefaultPosition();
+                // Un film reprend où il était ; seul un direct revient au présent.
+                if (exoPlayer.isCurrentMediaItemLive()) exoPlayer.seekToDefaultPosition();
+                playbackAttempt++;
                 exoPlayer.prepare();
                 exoPlayer.play();
             }
@@ -447,7 +451,8 @@ public class ExoPlayerManager {
                 lastPlaybackProgressAt = now;
                 playbackAttempt = 0;
                 playbackFailureReported = false;
-            } else if (now - lastPlaybackProgressAt >= 15000 && !exoPlayer.isPlaying()) {
+            } else if (now - lastPlaybackProgressAt >= 10000 && exoPlayer.getPlayWhenReady()) {
+                lastPlaybackProgressAt = now; // laisser le temps à la nouvelle tentative
                 // Grâce au réservoir, on tolère jusqu'à 15-30s sans connexion avant d'alerter
                 retryOrReportPlaybackFailure(generation);
             }
@@ -455,7 +460,7 @@ public class ExoPlayerManager {
                 schedulePlaybackHealthCheck(generation);
             }
         };
-        mainHandler.postDelayed(playbackHealthCheck, 8000);
+        mainHandler.postDelayed(playbackHealthCheck, 2000);
     }
 
     private void cancelPlaybackHealthCheck() {
@@ -529,6 +534,8 @@ public class ExoPlayerManager {
         statusOverlay.setText("Chaîne indisponible (" + reason + "). Choisissez-en une autre.");
         statusOverlay.setVisibility(View.VISIBLE);
         statusOverlay.bringToFront();
+        // Le site cherche alors une autre version de la chaîne.
+        if (playbackErrorListener != null) playbackErrorListener.onPlaybackError(activeSessionId, reason);
         drawerDismissed = false;
         if (!channels.isEmpty()) openChannelDrawer();
     }
@@ -684,6 +691,7 @@ public class ExoPlayerManager {
             return true;
         }
         if (drawer != null) {
+            scheduleDrawerClose();
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 return false;
             }
@@ -693,11 +701,16 @@ public class ExoPlayerManager {
                 return true;
             }
             if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
-                && channelList != null && channelList.hasFocus()) {
+                && channelList != null) {
                 consumedDpadKeys.add(keyCode);
-                int pos = channelList != null ? channelList.getSelectedItemPosition() : selectedChannelIndex;
+                android.view.View focused = activity.getCurrentFocus();
+                int pos = channelList.getSelectedItemPosition();
                 if (pos == ListView.INVALID_POSITION) pos = selectedChannelIndex;
-                selectChannel(pos);
+                boolean onButton = focused instanceof android.widget.Button;
+                drawerDismissed = true;
+                if (onButton) focused.performClick();
+                closeChannelDrawer();
+                if (!onButton) selectChannel(pos);
                 return true;
             }
             return false;
@@ -777,6 +790,17 @@ public class ExoPlayerManager {
         return true;
     }
 
+    // La liste se ferme seule 3 secondes après le dernier appui.
+    private final Runnable drawerTimeout = () -> {
+        drawerDismissed = true;
+        closeChannelDrawer();
+    };
+
+    private void scheduleDrawerClose() {
+        mainHandler.removeCallbacks(drawerTimeout);
+        mainHandler.postDelayed(drawerTimeout, 3000);
+    }
+
     private void openChannelDrawer() {
         if (overlay == null || drawer != null) return;
         updateSelectedIndex();
@@ -819,7 +843,11 @@ public class ExoPlayerManager {
             @Override
             public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
-        channelList.setOnItemClickListener((parent, view, position, id) -> selectChannel(position));
+        channelList.setOnItemClickListener((parent, view, position, id) -> {
+            drawerDismissed = true;
+            closeChannelDrawer();
+            selectChannel(position);
+        });
         content.addView(channelList, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             0,
@@ -863,6 +891,11 @@ public class ExoPlayerManager {
         drawerParams.setMargins(horizontalMargin, dp(16), horizontalMargin, dp(16));
         overlay.addView(drawer, new FrameLayout.LayoutParams(drawerParams));
         drawer.bringToFront();
+        scheduleDrawerClose();
+        channelList.setOnTouchListener((view, event) -> {
+            scheduleDrawerClose();
+            return false;
+        });
 
         if (channels.isEmpty()) {
             channelList.setFocusable(false);
@@ -886,6 +919,7 @@ public class ExoPlayerManager {
     }
 
     private void closeChannelDrawer() {
+        mainHandler.removeCallbacks(drawerTimeout);
         if (drawer == null) return;
         overlay.removeView(drawer);
         drawer = null;

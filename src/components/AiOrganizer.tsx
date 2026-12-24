@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { SERVERS } from "@/lib/servers";
+import { SERVERS, SINGLE_ADDRESS } from "@/lib/servers";
 
 interface Folder { name: string; urls: string[]; examples: string[] }
 
@@ -54,10 +54,12 @@ export default function AiOrganizer() {
         ))}
       </div>
       <textarea className={input} rows={2} maxLength={500} value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="Exemple : fais un pack famille sans chaînes pour adultes" />
+      {!SINGLE_ADDRESS && (
       <select aria-label="Adresse" className={input} value={address} onChange={(e) => setAddress(e.target.value)}>
         <option value="">Toutes les playlists</option>
         {SERVERS.map((s) => <option key={s.url} value={s.url}>{s.label}</option>)}
       </select>
+      )}
       <button type="button" disabled={busy || !instruction.trim()} onClick={ask} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
         {busy ? "Analyse en cours…" : "Proposer des dossiers"}
       </button>

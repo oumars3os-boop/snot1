@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
 import { authSecret } from "@/lib/secret";
 import { COOKIE_NAME } from "@/lib/constants";
+import { DISABLED_HOSTS, SERVERS } from "@/lib/servers";
 import { getHostMode, isAdminOnlyPath, readHostEnv, redirectTarget, roleAllowedOnHost } from "@/lib/hosts";
 
 // Fichiers publics : connexion, et relais signés (leur signature suffit).
@@ -21,6 +22,10 @@ export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const isApi = pathname.startsWith("/api/");
   const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+  // Adresse fermée : les pages sont renvoyées vers l'adresse ouverte.
+  if (!isApi && host && DISABLED_HOSTS.includes(host.split(",")[0].trim())) {
+    return NextResponse.redirect(new URL(pathname + req.nextUrl.search, SERVERS[0].url));
+  }
   const env = readHostEnv();
   const mode = getHostMode(host, env);
 

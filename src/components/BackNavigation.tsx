@@ -1,0 +1,33 @@
+"use client";
+
+import { useEffect } from "react";
+import { usePathname, useRouter } from "next/navigation";
+
+// Bouton Retour de l'application Android : MainActivity appelle window.__handleBackPress().
+// Le retour remonte vers l'accueil (chaînes, films, séries, YouTube) au lieu de suivre l'historique.
+export default function BackNavigation() {
+  const path = usePathname();
+  const router = useRouter();
+
+  useEffect(() => {
+    const w = window as typeof window & { __handleBackPress?: () => boolean };
+    w.__handleBackPress = () => {
+      if (path === "/") return true; // déjà à l'accueil
+      let target: string | null = null;
+      if (path === "/live" || path === "/movies" || path === "/series") target = "/";
+      else if (path.startsWith("/series/")) target = "/series";
+      else if (path.startsWith("/watch/")) {
+        let id = path.slice("/watch/".length);
+        try { id = decodeURIComponent(id); } catch {}
+        const [kind, playlist, serie] = id.split("::");
+        target = kind === "movie" ? "/movies" : kind === "ep" ? `/series/${encodeURIComponent(`series::${playlist}::${serie}`)}` : "/";
+      }
+      if (!target) return false; // connexion, administration : comportement habituel
+      router.replace(target);
+      return true;
+    };
+    return () => { delete w.__handleBackPress; };
+  }, [path, router]);
+
+  return null;
+}

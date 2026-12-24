@@ -12,6 +12,8 @@ export const MANUAL_KEY = "snot_server_manual";
 export default function ServerPicker() {
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [inTvApp, setInTvApp] = useState(false);
+  useEffect(() => setInTvApp(navigator.userAgent.includes("SNOTV-TVCI")), []);
 
   useEffect(() => {
     const here = window.location.origin;
@@ -36,6 +38,8 @@ export default function ServerPicker() {
       window.location.assign(`${url}/login?adresse=choisie`);
     }
   }
+
+  if (inTvApp || SERVERS.length < 2) return null; // l’application TVCI a son propre choix
 
   return (
     <label className="mb-3 block space-y-1 text-xs text-zinc-400">

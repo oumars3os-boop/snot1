@@ -5,7 +5,27 @@ import videojs from "video.js";
 import "video.js/dist/video-js.css";
 import { isYouTubeUrl, getYouTubeEmbedUrl } from "@/lib/systemYouTube";
 
-export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: string; poster?: string; hls?: boolean }) {
+export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled }: { url: string; poster?: string; hls?: boolean; onStalled?: () => void }) {
+  const stalledRef = useRef(onStalled);
+  stalledRef.current = onStalled;
+  const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearStall = useCallback(() => {
+    if (stallTimer.current) clearTimeout(stallTimer.current);
+    stallTimer.current = null;
+  }, []);
+  // Image figée ou pas démarrée après 10 s : on demande une autre version.
+  const armStall = useCallback(() => {
+    if (stallTimer.current) return;
+    stallTimer.current = setTimeout(() => {
+      stallTimer.current = null;
+      stalledRef.current?.();
+    }, 10000);
+  }, []);
+  useEffect(() => {
+    clearStall();
+    armStall();
+    return clearStall;
+  }, [url, armStall, clearStall]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<any>(null);
   const [loading, setLoading] = useState(true);
@@ -102,11 +122,13 @@ export default function VideoPlayer({ url, poster, hls: isHls = false }: { url: 
       });
 
       player.on("playing", () => {
+        clearStall();
         setLoading(false);
         setError(null);
       });
 
       player.on("waiting", () => {
+        armStall();
         setLoading(true);
       });
 

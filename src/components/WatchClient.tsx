@@ -59,6 +59,22 @@ export default function WatchClient({
   }
   const playUrl = tuned?.url ?? stableUrlRef.current.url;
 
+  // Lecture bloquée : on essaie une autre version de la même chaîne (5 essais au plus).
+  const altRef = useRef({ id: "", count: 0 });
+  async function recover() {
+    if (kind !== "live" || !currentId) return;
+    if (altRef.current.id !== currentId) altRef.current = { id: currentId, count: 0 };
+    if (altRef.current.count >= 5) return;
+    const alt = ++altRef.current.count;
+    const seq = ++tuneSeqRef.current;
+    try {
+      const res = await fetch(`/api/channels/${encodeURIComponent(currentId)}/preview?alt=${alt}`, { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (seq === tuneSeqRef.current) setTuned({ id: currentId, url: data.url });
+    } catch {}
+  }
+
   async function tune(id: string) {
     const seq = ++tuneSeqRef.current;
     try {
@@ -113,6 +129,14 @@ export default function WatchClient({
       }),
     [channels],
   );
+
+  // La liste se ferme seule 3 secondes après la dernière action (touche, clic ou défilement).
+  const [listActivity, setListActivity] = useState(0);
+  useEffect(() => {
+    if (!showOverlay) return;
+    const timer = setTimeout(() => setShowOverlay(false), 3000);
+    return () => clearTimeout(timer);
+  }, [showOverlay, selectedIndex, listActivity]);
 
   useEffect(() => {
     if (currentIndex >= 0) setSelectedIndex(currentIndex);
@@ -172,7 +196,7 @@ export default function WatchClient({
         if (showOverlay) {
           setShowOverlay(false);
         } else {
-          router.push(backHref);
+          router.replace(backHref);
         }
         return;
       }
@@ -247,12 +271,13 @@ export default function WatchClient({
             url={playUrl}
             channels={kind === "live" ? vlcChannels : []}
             currentChannelId={currentId}
-            onClosed={() => router.push(backHref)}
+            onClosed={() => router.replace(backHref)}
             onChannelSelected={(id) => go(id)}
             onUnavailable={() => setNativeFailed(true)}
+            onStalled={() => void recover()}
           />
         ) : playerMode === "web" ? (
-          <VideoPlayer url={playUrl} hls={kind === "live"} />
+          <VideoPlayer url={playUrl} hls={kind === "live"} onStalled={() => void recover()} />
         ) : (
           <div className="h-full w-full bg-black" />
         )}
@@ -290,7 +315,7 @@ export default function WatchClient({
             <button onClick={() => zap(-1)} className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-white">▲ Chaîne précédente</button>
             <button onClick={() => zap(1)} className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-white">▼ Chaîne suivante</button>
           </div>
-          <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+          <div onScroll={() => setListActivity((n) => n + 1)} className="flex-1 overflow-y-auto space-y-2 pr-1">
             {channels.map((c, idx) => {
               const isSelected = selectedIndex === idx;
               return (

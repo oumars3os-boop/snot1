@@ -1,7 +1,7 @@
 import { deduplicateAndPrioritizeChannels, filterAllowedChannels, sortChannels, type Channel } from "./channels";
 import { AFRICA_FOLDER, FOOT_FOLDER, isAfrican, isFrenchFootball } from "./priority";
 import { headers } from "next/headers";
-import { SERVERS, NEW_SERVER_URL, OLD_SERVER_URL } from "./servers";
+import { SERVERS, SINGLE_ADDRESS, NEW_SERVER_URL, OLD_SERVER_URL } from "./servers";
 import { createClient, type Client as LibsqlClient } from "@libsql/client";
 import { Pool } from "pg";
 
@@ -413,6 +413,7 @@ export function iso(v: any): string {
 // Chaque adresse a ses playlists (address vide = les deux). Les valeurs viennent
 // de la liste fixe SERVERS, jamais de la requête : pas d'injection possible.
 async function addressFilter(): Promise<string> {
+  if (SINGLE_ADDRESS) return ""; // une seule adresse ouverte : toutes les playlists y sont visibles
   try {
     const h = await headers();
     const host = (h.get("x-forwarded-host") ?? h.get("host") ?? "").split(",")[0].trim().toLowerCase();
@@ -882,6 +883,7 @@ export async function listXtreamItems(playlistId: number, kind: string): Promise
 
 // ── Sélection de chaînes par client ──────────────────────────────────────────
 export async function getClientServerUrl(clientId: number): Promise<string | null> {
+  if (SINGLE_ADDRESS) return SERVERS[0].url; // l'adresse enregistrée est conservée pour une réouverture
   await ensureDb();
   const r = await q(`SELECT server_url FROM users WHERE id = ?`, [clientId]);
   return (r[0]?.server_url as string) || null;
@@ -1079,7 +1081,7 @@ export async function listUniqueChannels(byAddress = false): Promise<Channel[]> 
     `SELECT pc.playlist_id, pc.idx, pc.name, pc.logo, pc."group" AS grp, pc.url, p.address
      FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id
      WHERE p.active = 1${byAddress ? await addressFilter() : ""} ORDER BY pc.playlist_id, pc.idx`);
-  const all = rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string, address: (x.address as string) || null }));
+  const all = rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string, address: SINGLE_ADDRESS ? null : (x.address as string) || null }));
   return byPriority(sortChannels(deduplicateAndPrioritizeChannels(all, await getChannelHealth())));
 }
 
@@ -1113,6 +1115,15 @@ export async function queryChannelsPage(o: CatalogQuery) {
 }
 export async function listChannelGroups(clientId?: number | null): Promise<string[]> {
   return [...new Set((await visibleChannels(clientId)).flatMap((c) => c.groups ?? []))].sort();
+}
+/** Toutes les versions d'une chaîne visible : la retenue d'abord, puis les autres par santé. */
+export async function channelVersions(clientId: number | null, id: string): Promise<string[]> {
+  const channel = (await visibleChannels(clientId)).find((c) => c.ids?.includes(id));
+  if (!channel) return [];
+  const health = await getChannelHealth();
+  const others = (channel.fallbackUrls ?? []).filter((u) => u !== channel.url)
+    .sort((a, b) => (health.get(b) ?? 1.5) - (health.get(a) ?? 1.5));
+  return [channel.url, ...others];
 }
 /** Chaîne précédente / suivante dans le même ordre que la liste (pour le zapping). */
 export async function neighborChannels(clientId: number | null, playlistId: number, idx: number) {
@@ -1157,7 +1168,7 @@ export async function listAllChannelsFlat() {
   const rows = await q(
     `SELECT pc.playlist_id, pc.idx, pc.name, pc.logo, pc."group" AS grp, pc.url, p.address
      FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id WHERE p.active = 1 ORDER BY pc.playlist_id, pc.idx`);
-  return byPriority(rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string, address: (x.address as string) || null })));
+  return byPriority(rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string, address: SINGLE_ADDRESS ? null : (x.address as string) || null })));
 }
 
 export async function queryXtreamPage(kind: "movie" | "series", o: { q?: string; group?: string; limit: number; offset: number }) {

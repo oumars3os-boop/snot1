@@ -39,6 +39,7 @@ export default function NativeVlcPlayer({
   onClosed,
   onChannelSelected,
   onUnavailable,
+  onStalled,
 }: {
   url: string;
   channels: VlcChannel[];
@@ -46,17 +47,18 @@ export default function NativeVlcPlayer({
   onClosed: () => void;
   onChannelSelected: (id: string) => void;
   onUnavailable: () => void;
+  onStalled: () => void;
 }) {
   const sessionRef = useRef(`vlc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
   const startedRef = useRef(false);
   const disposedRef = useRef(false);
   const channelsRef = useRef<VlcChannel[]>(channels);
   const currentRef = useRef(currentChannelId);
-  const callbacksRef = useRef({ onClosed, onChannelSelected, onUnavailable });
+  const callbacksRef = useRef({ onClosed, onChannelSelected, onUnavailable, onStalled });
 
   channelsRef.current = channels;
   currentRef.current = currentChannelId;
-  callbacksRef.current = { onClosed, onChannelSelected, onUnavailable };
+  callbacksRef.current = { onClosed, onChannelSelected, onUnavailable, onStalled };
 
   // La liste (parfois des milliers de chaînes) n'est envoyée que lorsqu'elle change.
   async function pushChannels() {
@@ -85,6 +87,9 @@ export default function NativeVlcPlayer({
           }),
           await VlcPlayer.addListener("channelSelected", (event) => {
             if (!disposedRef.current && event?.id) callbacksRef.current.onChannelSelected(event.id);
+          }),
+          await VlcPlayer.addListener("playbackError", () => {
+            if (!disposedRef.current) callbacksRef.current.onStalled();
           }),
         ];
         if (cancelled) registered.forEach((h) => void h.remove());

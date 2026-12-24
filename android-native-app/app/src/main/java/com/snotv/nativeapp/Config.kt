@@ -1,7 +1,7 @@
 package com.snotv.nativeapp
 
 object Config {
-    const val DEFAULT_SITE_URL = "http://135.126.194.109:3000/"
+    const val DEFAULT_SITE_URL = "https://snot1-production.up.railway.app/" // adresse 2 fermée : http://135.126.194.109:3000/
 
     const val PROXY_ENABLED = false
     const val PROXY_HOST = "135.126.194.109"

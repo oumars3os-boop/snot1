@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, useRef } from "react";
 import Link from "next/link";
 import { formatPhone } from "@/lib/phone";
 import { normalizeChannelList } from "@/lib/channel-response";
-import { SERVERS } from "@/lib/servers";
+import { SERVERS, SINGLE_ADDRESS } from "@/lib/servers";
 import { isYouTubeUrl, getYouTubeEmbedUrl, SystemYouTube } from "@/lib/systemYouTube";
 
 type ChannelRow = ReturnType<typeof normalizeChannelList>[number];
@@ -267,7 +267,7 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
       const res = await fetch(`/api/clients/${clientId}/channels`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ urls: [...selected], serverUrl: serverUrl || null }),
+        body: JSON.stringify({ urls: [...selected], serverUrl: SINGLE_ADDRESS ? undefined : serverUrl || null }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Erreur lors de l'enregistrement.");
@@ -413,6 +413,7 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
       )}
 
       {/* Adresse utilisée par ce client */}
+      {!SINGLE_ADDRESS && (
       <label className="block space-y-1 pt-4 text-sm font-semibold text-zinc-300">
         <span>Adresse utilisée par ce client</span>
         <select value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} disabled={loadState === "loading" || loadState === "error"} className={input}>
@@ -422,6 +423,7 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
           ))}
         </select>
       </label>
+      )}
 
       {/* Bouton Enregistrer */}
       <div className="flex items-center gap-3 pt-4">

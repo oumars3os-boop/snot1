@@ -306,7 +306,12 @@ public class VlcPlayerManager {
 
         Uri uri = Uri.parse(activeUrl);
         // VLC lit le direct en .ts, format d'origine du fournisseur.
-        if ("/api/stream".equals(uri.getPath())) uri = uri.buildUpon().appendQueryParameter("f", "ts").build();
+        if ("/api/stream".equals(uri.getPath())) {
+            Uri.Builder builder = uri.buildUpon().appendQueryParameter("f", "ts");
+            // Dernière tentative : flux converti par le serveur.
+            if (playbackAttempt >= 3) builder.appendQueryParameter("c", "1");
+            uri = builder.build();
+        }
         Media media = new Media(libVLC, uri);
         media.setHWDecoderEnabled(true, false);
         media.addOption(":network-caching=1500");
@@ -353,7 +358,7 @@ public class VlcPlayerManager {
                 lastPlaybackProgressAt = now;
                 playbackAttempt = 0;
                 playbackFailureReported = false;
-            } else if (now - lastPlaybackProgressAt >= 12000 && networkAvailable) {
+            } else if (now - lastPlaybackProgressAt >= (playbackAttempt >= 3 ? 16000 : 12000) && networkAvailable) {
                 lastPlaybackProgressAt = now; // laisser le temps à la nouvelle tentative
                 // Grâce au réservoir, on tolère jusqu'à 15-30s sans connexion avant d'alerter
                 retryOrReportPlaybackFailure(generation);

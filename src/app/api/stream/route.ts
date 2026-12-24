@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { signTarget, verifyTarget, type StreamAccess } from "@/lib/stream";
+import { convertStream } from "@/lib/convert";
 import { getActiveAppTokenUser, getActiveSessionUser } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +49,7 @@ function maskUrl(url: string): string {
 function liveTsVariant(target: string): string | null {
   try {
     const url = new URL(target);
-    if (!/^(\/live)?\/[^/]+\/[^/]+\/\d+\.m3u8$/i.test(url.pathname)) return null;
+    if (!/^(\/live)?\/[^/]+\/[^/]+\/\d+\.(m3u8|ts)$/i.test(url.pathname)) return null;
     url.pathname = url.pathname.replace(/\.m3u8$/i, ".ts");
     return url.toString();
   } catch {
@@ -138,6 +139,13 @@ export async function GET(req: NextRequest) {
   // Journalisation sécurisée sans exposer les identifiants amont en clair
   console.log(`[SnotStream] Requête proxy validée pour l'utilisateur #${access.userId} vers cible: ${maskUrl(target)}`);
 
+  // c=1 : la lecture directe a échoué, on convertit (direct uniquement).
+  if (sp.get("c") === "1" && !/\/(movie|series)\//i.test(target)) {
+    const converted = await convertStream(liveTsVariant(target) ?? target, req.signal);
+    console.log(`[SnotStream] Conversion : code ${converted.status} pour ${maskUrl(target)}`);
+    return converted;
+  }
+
   const range = req.headers.get("range");
   let upstream: Response;
   try {
@@ -148,11 +156,13 @@ export async function GET(req: NextRequest) {
       await upstream.body?.cancel();
       upstream = await fetchUpstream(target, range, req.signal);
     }
-  } catch {
+  } catch (error: any) {
+    console.log(`[SnotStream] Flux injoignable (${error?.cause?.code ?? error?.name}) : ${maskUrl(target)}`);
     return NextResponse.json({ error: "Flux injoignable" }, { status: 502 });
   }
 
   if (!upstream.ok && upstream.status !== 206) {
+    console.log(`[SnotStream] Refus du fournisseur : code ${upstream.status} pour ${maskUrl(target)}`);
     return NextResponse.json(
       { error: `Le fournisseur a refusé la connexion (Code HTTP ${upstream.status}).` },
       { status: upstream.status }

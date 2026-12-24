@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
-import { createPlaylist, deletePlaylist, listPlaylistsWithCounts } from "@/lib/db";
+import { createPlaylist, deletePlaylist, listPlaylistsWithCounts, setPlaylistAddress } from "@/lib/db";
+import { isKnownServer } from "@/lib/servers";
 import { syncPlaylist } from "@/lib/syncPlaylist";
 import { categorizeAndCreateFrenchGroup } from "@/lib/mistralAi";
 
@@ -36,6 +37,7 @@ export async function POST(req: NextRequest) {
       raw: type === "text" ? String(body.text ?? "") : null,
     });
     try {
+      if (isKnownServer(body.address)) await setPlaylistAddress(p.id, body.address);
       const stats = await syncPlaylist(p); // synchronise immédiatement le catalogue
       void categorizeAndCreateFrenchGroup(admin.id).catch((err) => console.error("Mistral AI background error:", err));
       return NextResponse.json({ ok: true, id: p.id, stats });

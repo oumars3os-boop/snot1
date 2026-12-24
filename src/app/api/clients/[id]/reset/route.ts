@@ -7,7 +7,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const { id } = await ctx.params;
   const u = await getUserById(Number(id));
   if (!u || u.role !== "client") return NextResponse.json({ error: "Client introuvable" }, { status: 404 });
-  const body = await req.json();
+  const body = await req.json().catch(() => ({}));
   const password = String(body.password ?? "");
   if (password.length < 6) return NextResponse.json({ error: "Mot de passe trop court (6 min)" }, { status: 400 });
   await updateUserPasswordAndRevokeLogins(u.id, await hashPassword(password));

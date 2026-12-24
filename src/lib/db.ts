@@ -1,3 +1,5 @@
+import { headers } from "next/headers";
+import { SERVERS } from "./servers";
 import { createClient, type Client as LibsqlClient } from "@libsql/client";
 import { Pool } from "pg";
 
@@ -238,6 +240,7 @@ const migrationColumns: Record<string, { name: string; definition: string }[]> =
     { name: "vod_enabled", definition: "vod_enabled INTEGER NOT NULL DEFAULT 1" },
     { name: "favorites_customized", definition: "favorites_customized INTEGER NOT NULL DEFAULT 0" },
     { name: "vlc_token", definition: "vlc_token TEXT" },
+    { name: "server_url", definition: "server_url TEXT" },
     { name: "created_at", definition: "created_at TEXT" },
   ],
   sessions: [
@@ -266,6 +269,7 @@ const migrationColumns: Record<string, { name: string; definition: string }[]> =
     { name: "username", definition: "username TEXT" },
     { name: "password", definition: "password TEXT" },
     { name: "raw", definition: "raw TEXT" },
+    { name: "address", definition: "address TEXT" },
     { name: "active", definition: "active INTEGER NOT NULL DEFAULT 1" },
     { name: "created_at", definition: "created_at TEXT" },
   ],
@@ -388,6 +392,18 @@ export function iso(v: any): string {
   const s = String(v);
   if (/[zZ]|[+-]\d\d:?\d\d$/.test(s)) return s;
   return s.replace(" ", "T") + "Z";
+}
+// Chaque adresse a ses playlists (address vide = les deux). Les valeurs viennent
+// de la liste fixe SERVERS, jamais de la requête : pas d'injection possible.
+async function addressFilter(): Promise<string> {
+  try {
+    const h = await headers();
+    const host = (h.get("x-forwarded-host") ?? h.get("host") ?? "").split(",")[0].trim().toLowerCase();
+    const server = SERVERS.find((s) => new URL(s.url).host === host);
+    return server ? ` AND (p.address IS NULL OR p.address = '${server.url}')` : "";
+  } catch {
+    return ""; // hors requête HTTP
+  }
 }
 const likeEsc = (s: string) => s.replace(/[\\%_]/g, (m) => "\\" + m);
 
@@ -780,20 +796,24 @@ export async function listPlaylists(): Promise<PlaylistRow[]> {
 export async function listPlaylistsWithCounts() {
   await ensureDb();
   const r = await q(`
-    SELECT p.id, p.name, p.type, p.url, p.server, p.active, p.created_at,
+    SELECT p.id, p.name, p.type, p.url, p.server, p.address, p.active, p.created_at,
       (SELECT COUNT(*) FROM playlist_channels c WHERE c.playlist_id = p.id) AS channel_count,
       (SELECT COUNT(*) FROM xtream_items x WHERE x.playlist_id = p.id AND x.kind = 'movie') AS movie_count,
       (SELECT COUNT(*) FROM xtream_items x WHERE x.playlist_id = p.id AND x.kind = 'series') AS series_count
     FROM playlists p ORDER BY p.id DESC`);
   return r.map((x) => ({
     id: Number(x.id), name: x.name as string, type: x.type as string, url: x.url as string | null, server: x.server as string | null,
-    active: Number(x.active) !== 0, createdAt: iso(x.created_at),
+    address: (x.address as string) || null, active: Number(x.active) !== 0, createdAt: iso(x.created_at),
     channelCount: Number(x.channel_count), movieCount: Number(x.movie_count), seriesCount: Number(x.series_count),
   }));
 }
 export async function getPlaylist(id: number): Promise<PlaylistRow | null> {
   await ensureDb();
   return ((await q(`SELECT * FROM playlists WHERE id = ?`, [id]))[0] as PlaylistRow) ?? null;
+}
+export async function setPlaylistAddress(id: number, address: string | null): Promise<void> {
+  await ensureDb();
+  await q(`UPDATE playlists SET address = ? WHERE id = ?`, [address, id]);
 }
 export async function deletePlaylist(id: number): Promise<void> {
   await ensureDb();
@@ -842,6 +862,15 @@ export async function listXtreamItems(playlistId: number, kind: string): Promise
 }
 
 // ── Sélection de chaînes par client ──────────────────────────────────────────
+export async function getClientServerUrl(clientId: number): Promise<string | null> {
+  await ensureDb();
+  const r = await q(`SELECT server_url FROM users WHERE id = ?`, [clientId]);
+  return (r[0]?.server_url as string) || null;
+}
+export async function setClientServerUrl(clientId: number, url: string | null): Promise<void> {
+  await ensureDb();
+  await q(`UPDATE users SET server_url = ? WHERE id = ? AND role = 'client'`, [url, clientId]);
+}
 export async function getClientChannelUrls(clientId: number): Promise<string[]> {
   await ensureDb();
   return (await q(`SELECT channel_url FROM client_channels WHERE client_id = ?`, [clientId])).map((x) => x.channel_url as string);
@@ -959,7 +988,7 @@ export async function getClientFavoriteIds(clientId: number): Promise<string[]> 
      FROM playlist_channels pc
      JOIN playlists p ON p.id = pc.playlist_id
      JOIN client_channels cc ON cc.client_id = ? AND cc.channel_url = pc.url
-     WHERE p.active = 1
+     WHERE p.active = 1${await addressFilter()}
        AND (? = 0 OR EXISTS (
          SELECT 1 FROM client_favorites cf
          WHERE cf.client_id = ? AND cf.channel_url = pc.url
@@ -1027,7 +1056,7 @@ async function clientRestriction(clientId?: number | null): Promise<{ sql: strin
 export async function queryChannelsPage(o: CatalogQuery) {
   await ensureDb();
   const r = await clientRestriction(o.clientId);
-  let where = `WHERE p.active = 1` + r.sql;
+  let where = `WHERE p.active = 1${o.clientId ? await addressFilter() : ""}` + r.sql;
   const args: any[] = [...r.args];
   if (o.q) { where += ` AND LOWER(pc.name) LIKE ? ESCAPE '\\'`; args.push(`%${likeEsc(o.q.toLowerCase())}%`); }
   if (o.group) { where += ` AND pc."group" = ?`; args.push(o.group); }
@@ -1052,14 +1081,19 @@ export async function listChannelGroups(clientId?: number | null): Promise<strin
   const r = await clientRestriction(clientId);
   const rows = await q(
     `SELECT DISTINCT pc."group" AS grp FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id
-     WHERE p.active = 1 AND pc."group" IS NOT NULL AND pc."group" <> ''${r.sql} ORDER BY grp`, r.args);
+     WHERE p.active = 1${clientId ? await addressFilter() : ""} AND pc."group" IS NOT NULL AND pc."group" <> ''${r.sql} ORDER BY grp`, r.args);
   return rows.map((x) => x.grp as string);
 }
 /** Chaîne précédente / suivante dans le même ordre que la liste (pour le zapping). */
 export async function neighborChannels(clientId: number | null, playlistId: number, idx: number) {
   await ensureDb();
+  // Même ordre (tri + dédoublonnage) que la liste affichée.
+  const { items } = await queryChannelsPage({ clientId, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+  const position = items.findIndex((c) => c.id === `${playlistId}::${idx}`);
+  if (position >= 0) return { prev: items[position - 1]?.id ?? null, next: items[position + 1]?.id ?? null };
+  // Variante masquée par le dédoublonnage : repli sur l'ordre de la playlist.
   const r = await clientRestriction(clientId);
-  const base = `FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id WHERE p.active = 1${r.sql}`;
+  const base = `FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id WHERE p.active = 1${clientId ? await addressFilter() : ""}${r.sql}`;
   const [prev, next] = await Promise.all([
     q(`SELECT pc.playlist_id, pc.idx ${base} AND (pc.playlist_id < ? OR (pc.playlist_id = ? AND pc.idx < ?)) ORDER BY pc.playlist_id DESC, pc.idx DESC LIMIT 1`, [...r.args, playlistId, playlistId, idx]),
     q(`SELECT pc.playlist_id, pc.idx ${base} AND (pc.playlist_id > ? OR (pc.playlist_id = ? AND pc.idx > ?)) ORDER BY pc.playlist_id, pc.idx LIMIT 1`, [...r.args, playlistId, playlistId, idx]),
@@ -1091,7 +1125,7 @@ export async function activeLiveChannelUrl(url: string): Promise<string | null> 
   const values = [...candidates];
   const rows = await q(
     `SELECT pc.url FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id
-     WHERE p.active = 1 AND pc.url IN (${values.map(() => "?").join(", ")}) LIMIT 1`,
+     WHERE p.active = 1${await addressFilter()} AND pc.url IN (${values.map(() => "?").join(", ")}) LIMIT 1`,
     values
   );
   return rows[0] ? String(rows[0].url) : null;
@@ -1099,14 +1133,14 @@ export async function activeLiveChannelUrl(url: string): Promise<string | null> 
 export async function listAllChannelsFlat() {
   await ensureDb();
   const rows = await q(
-    `SELECT pc.playlist_id, pc.idx, pc.name, pc.logo, pc."group" AS grp, pc.url
+    `SELECT pc.playlist_id, pc.idx, pc.name, pc.logo, pc."group" AS grp, pc.url, p.address
      FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id WHERE p.active = 1 ORDER BY pc.playlist_id, pc.idx`);
-  return rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string }));
+  return rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string, address: (x.address as string) || null }));
 }
 
 export async function queryXtreamPage(kind: "movie" | "series", o: { q?: string; group?: string; limit: number; offset: number }) {
   await ensureDb();
-  let where = `WHERE p.active = 1 AND x.kind = ?`;
+  let where = `WHERE p.active = 1${await addressFilter()} AND x.kind = ?`;
   const args: any[] = [kind];
   if (o.q) { where += ` AND LOWER(x.name) LIKE ? ESCAPE '\\'`; args.push(`%${likeEsc(o.q.toLowerCase())}%`); }
   if (o.group) { where += ` AND x."group" = ?`; args.push(o.group); }
@@ -1127,7 +1161,7 @@ export async function listXtreamGroups(kind: "movie" | "series"): Promise<string
   await ensureDb();
   const rows = await q(
     `SELECT DISTINCT x."group" AS grp FROM xtream_items x JOIN playlists p ON p.id = x.playlist_id
-     WHERE p.active = 1 AND x.kind = ? AND x."group" IS NOT NULL AND x."group" <> '' ORDER BY grp`, [kind]);
+     WHERE p.active = 1${await addressFilter()} AND x.kind = ? AND x."group" IS NOT NULL AND x."group" <> '' ORDER BY grp`, [kind]);
   return rows.map((x) => x.grp as string);
 }
 export async function getXtreamItemWithPlaylist(kind: "movie" | "series", playlistId: number | null, itemId: string) {
@@ -1135,16 +1169,16 @@ export async function getXtreamItemWithPlaylist(kind: "movie" | "series", playli
   const r = await q(
     `SELECT x.playlist_id, x.item_id, x.name, x.logo, x.ext, x.year, p.server, p.username, p.password
      FROM xtream_items x JOIN playlists p ON p.id = x.playlist_id
-     WHERE p.active = 1 AND x.kind = ? AND x.item_id = ? ${playlistId ? "AND x.playlist_id = ?" : ""} LIMIT 1`,
+     WHERE p.active = 1${await addressFilter()} AND x.kind = ? AND x.item_id = ? ${playlistId ? "AND x.playlist_id = ?" : ""} LIMIT 1`,
     playlistId ? [kind, itemId, playlistId] : [kind, itemId]);
   return (r[0] as { playlist_id: number; item_id: string; name: string; logo: string | null; ext: string | null; year: string | null; server: string; username: string; password: string }) ?? null;
 }
 export async function catalogCounts(): Promise<{ channels: number; movies: number; series: number }> {
   await ensureDb();
   const [c, m, s] = await Promise.all([
-    q(`SELECT COUNT(*) AS n FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id WHERE p.active = 1`),
-    q(`SELECT COUNT(*) AS n FROM xtream_items x JOIN playlists p ON p.id = x.playlist_id WHERE p.active = 1 AND x.kind = 'movie'`),
-    q(`SELECT COUNT(*) AS n FROM xtream_items x JOIN playlists p ON p.id = x.playlist_id WHERE p.active = 1 AND x.kind = 'series'`),
+    q(`SELECT COUNT(*) AS n FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id WHERE p.active = 1${await addressFilter()}`),
+    q(`SELECT COUNT(*) AS n FROM xtream_items x JOIN playlists p ON p.id = x.playlist_id WHERE p.active = 1${await addressFilter()} AND x.kind = 'movie'`),
+    q(`SELECT COUNT(*) AS n FROM xtream_items x JOIN playlists p ON p.id = x.playlist_id WHERE p.active = 1${await addressFilter()} AND x.kind = 'series'`),
   ]);
   return { channels: Number(c[0]?.n ?? 0), movies: Number(m[0]?.n ?? 0), series: Number(s[0]?.n ?? 0) };
 }

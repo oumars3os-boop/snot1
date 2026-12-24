@@ -310,6 +310,8 @@ private fun SnotTvApp() {
                     error = responseError(session)
                     return
                 }
+                // /api/auth/login remplace le jeton applicatif : il faut garder le nouveau.
+                session.body()?.token?.takeIf { it.isNotBlank() }?.let { VpsApiClient.saveAppToken(it) }
             }
             role = auth.role
             VpsApiClient.saveRole(auth.role)

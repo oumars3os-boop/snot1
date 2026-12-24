@@ -4,7 +4,35 @@
     <option name="autoReloadType" value="NONE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="" />
+    <list default="true" id="aa70900b-b862-438c-a1fd-7f5007d8ee6b" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/SNOT-native-debug.apk" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/android-native-app/app/src/main/java/com/snotv/nativeapp/ExoPlayerView.kt" beforeDir="false" afterPath="$PROJECT_DIR$/android-native-app/app/src/main/java/com/snotv/nativeapp/ExoPlayerView.kt" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android-native-app/app/src/main/java/com/snotv/nativeapp/MainActivity.kt" beforeDir="false" afterPath="$PROJECT_DIR$/android-native-app/app/src/main/java/com/snotv/nativeapp/MainActivity.kt" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/java/com/snotv/app/ExoPlayerManager.java" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/java/com/snotv/app/ExoPlayerManager.java" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/java/com/snotv/app/MainActivity.java" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/java/com/snotv/app/MainActivity.java" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/capacitor.config.json" beforeDir="false" afterPath="$PROJECT_DIR$/capacitor.config.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/package-lock.zip" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/schema.zip" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/auth/register/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/auth/register/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/auth/sync-token/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/auth/sync-token/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/channels/jump/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/channels/jump/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/clients/[id]/channels/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/clients/[id]/channels/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/clients/[id]/reset/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/clients/[id]/reset/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/clients/[id]/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/clients/[id]/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/playlists/[id]/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/playlists/[id]/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/playlists/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/playlists/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/stream/route.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/stream/route.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/layout.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/layout.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/programs/page.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/programs/page.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ClientChannelsManager.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ClientChannelsManager.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/PlaylistsManager.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/PlaylistsManager.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/auth.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/auth.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/catalog.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/catalog.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/channel-response.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/channel-response.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/db.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/db.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/mistralAi.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/mistralAi.ts" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />

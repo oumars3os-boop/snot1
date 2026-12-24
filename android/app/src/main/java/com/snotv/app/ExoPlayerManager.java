@@ -26,6 +26,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.annotation.OptIn;
 import androidx.media3.common.MediaItem;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
@@ -142,6 +143,7 @@ public class ExoPlayerManager {
     private PlaybackErrorListener playbackErrorListener;
     private String activeSessionId;
     private String activeUrl;
+    private String progressiveUrl; // lien relayé qui s'est révélé ne pas être du HLS
     private Map<String, String> activeHeaders = new HashMap<>();
     private String currentChannelId;
     private int selectedChannelIndex;
@@ -225,7 +227,17 @@ public class ExoPlayerManager {
             public void onPlayerError(PlaybackException error) {
                 Log.e(TAG_VID, "[SnotVideo] Erreur ExoPlayer: " + error.getMessage(), error);
                 if (generation != playbackGeneration) return;
-                activity.runOnUiThread(() -> handlePlaybackError(error));
+                activity.runOnUiThread(() -> {
+                    boolean notHls = error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+                        || error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED;
+                    if (notHls && activeUrl != null && !activeUrl.equals(progressiveUrl)
+                        && "/api/stream".equals(Uri.parse(activeUrl).getPath())) {
+                        progressiveUrl = activeUrl;
+                        startPlaybackAttempt(generation);
+                        return;
+                    }
+                    handlePlaybackError(error);
+                });
             }
         });
     }
@@ -395,10 +407,22 @@ public class ExoPlayerManager {
             .setUpstreamDataSourceFactory(httpDataSourceFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
 
-        MediaItem mediaItem = MediaItem.fromUri(Uri.parse(activeUrl));
-        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(cacheDataSourceFactory);
-
-        exoPlayer.setMediaSource(mediaSourceFactory.createMediaSource(mediaItem));
+        // Le relais /api/stream n'a pas d'extension : on essaie HLS, puis flux direct.
+        Uri uri = Uri.parse(activeUrl);
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        boolean hls = path.endsWith(".m3u8")
+            || (path.equals("/api/stream") && !activeUrl.equals(progressiveUrl));
+        if (hls) {
+            // Les playlists en direct changent : elles ne doivent jamais venir du cache.
+            HlsMediaSource.Factory hlsFactory = new HlsMediaSource.Factory(dataType ->
+                dataType == C.DATA_TYPE_MANIFEST
+                    ? httpDataSourceFactory.createDataSource()
+                    : cacheDataSourceFactory.createDataSource());
+            exoPlayer.setMediaSource(hlsFactory.createMediaSource(MediaItem.fromUri(uri)));
+        } else {
+            exoPlayer.setMediaSource(
+                new DefaultMediaSourceFactory(cacheDataSourceFactory).createMediaSource(MediaItem.fromUri(uri)));
+        }
         exoPlayer.prepare();
         exoPlayer.play();
 

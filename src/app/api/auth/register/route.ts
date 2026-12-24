@@ -7,8 +7,9 @@ import { parseDevice } from "@/lib/device";
 import { getHostMode, readHostEnv } from "@/lib/hosts";
 import { COOKIE_NAME } from "@/lib/constants";
 import { redirectRelative } from "@/lib/redirect-relative";
+import { createHash, timingSafeEqual } from "crypto";
 
-// Création de compte admin : premier compte (bootstrap), admin connecté, ou via Clé Secrète Développeur (DEV_SECRET / AUTH_SECRET).
+// Création de compte admin : premier compte (bootstrap), admin connecté, ou via Clé Secrète Développeur (DEV_SECRET uniquement, jamais la clé des sessions).
 export async function POST(req: NextRequest) {
   const isFormSubmission = req.headers.get("content-type")?.split(";")[0].trim() === "application/x-www-form-urlencoded";
   const fail = (error: string, status: number, reason: string) =>
@@ -32,10 +33,14 @@ export async function POST(req: NextRequest) {
 
     const totalUsers = await countUsers();
     const currentAdmin = await getAdminUser();
-    const expectedDevSecret = (process.env.DEV_SECRET || process.env.SESSION_SECRET || process.env.AUTH_SECRET || "").trim();
+    const expectedDevSecret = (process.env.DEV_SECRET || "").trim();
 
     const isDevAuthorized =
-      Boolean(devSecret) && Boolean(expectedDevSecret) && devSecret === expectedDevSecret;
+      Boolean(devSecret) && Boolean(expectedDevSecret) &&
+      timingSafeEqual(
+        createHash("sha256").update(devSecret).digest(),
+        createHash("sha256").update(expectedDevSecret).digest()
+      );
 
     // Inscription fermée si des utilisateurs existent déjà, SAUF si autorisé par clé secrète développeur ou un admin connecté
     if (totalUsers > 0 && !currentAdmin && !isDevAuthorized) {

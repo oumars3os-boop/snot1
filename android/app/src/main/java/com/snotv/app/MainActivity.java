@@ -26,6 +26,10 @@ import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
+import com.getcapacitor.CapConfig;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import java.util.Map;
 
 public class MainActivity extends BridgeActivity {
@@ -52,8 +56,11 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AdminProgramsPlugin.class);
         registerPlugin(AuthSessionBridgePlugin.class);
         registerPlugin(SystemYouTubePlugin.class);
+        registerPlugin(ServerSwitchPlugin.class);
+        selectServer();
         super.onCreate(savedInstanceState);
 
+        watchServerErrors();
         configureWebViewForSession();
         exoPlayerManager = new ExoPlayerManager(this);
         connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
@@ -70,6 +77,66 @@ public class MainActivity extends BridgeActivity {
                 handleBackPressed();
             }
         });
+    }
+
+    // Les deux adresses restent actives : si l'une ne répond pas, l'application passe à l'autre.
+    private static final String[] SERVER_URLS = {
+        "http://135.126.194.109:3000",
+        "https://snot1-production.up.railway.app"
+    };
+    private static final String SERVER_PREFS = "snot_server";
+    private static final String SERVER_INDEX = "index";
+    private static long lastServerSwitch;
+
+    private int serverIndex() {
+        int index = getSharedPreferences(SERVER_PREFS, MODE_PRIVATE).getInt(SERVER_INDEX, 0);
+        return index >= 0 && index < SERVER_URLS.length ? index : 0;
+    }
+
+    private void selectServer() {
+        config = new CapConfig.Builder(this)
+            .setServerUrl(SERVER_URLS[serverIndex()])
+            .setAllowNavigation(new String[] { "135.126.194.109", "snot1-production.up.railway.app", "*.snot.tv" })
+            .setAllowMixedContent(true)
+            .setCaptureInput(true)
+            .setWebContentsDebuggingEnabled(false)
+            .create();
+    }
+
+    // Adresse choisie par l'administrateur pour ce client.
+    void useServer(String url) {
+        for (int i = 0; i < SERVER_URLS.length; i++) {
+            if (!SERVER_URLS[i].equals(url) || i == serverIndex()) continue;
+            // Après une panne, rester 10 minutes sur l'adresse de secours.
+            if (lastServerSwitch != 0
+                && android.os.SystemClock.elapsedRealtime() - lastServerSwitch < 600000) return;
+            getSharedPreferences(SERVER_PREFS, MODE_PRIVATE).edit().putInt(SERVER_INDEX, i).apply();
+            recreate();
+            return;
+        }
+    }
+
+    private void watchServerErrors() {
+        if (getBridge() == null) return;
+        getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request.isForMainFrame()) switchServer();
+            }
+        });
+        // La première page a pu démarrer avant la pose du client : on la recharge.
+        getBridge().getWebView().loadUrl(SERVER_URLS[serverIndex()]);
+    }
+
+    private void switchServer() {
+        // Une bascule toutes les 30 s au plus, pour ne pas boucler quand le réseau est coupé.
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!isNetworkAvailable() || (lastServerSwitch != 0 && now - lastServerSwitch < 30000)) return;
+        lastServerSwitch = now;
+        getSharedPreferences(SERVER_PREFS, MODE_PRIVATE).edit()
+            .putInt(SERVER_INDEX, (serverIndex() + 1) % SERVER_URLS.length).apply();
+        mainHandler.post(this::recreate);
     }
 
     @Override

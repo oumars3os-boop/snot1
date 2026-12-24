@@ -24,7 +24,7 @@ export async function categorizeAndCreateFrenchGroup(adminUserId: number = 1): P
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${mistralKey}` },
         body: JSON.stringify({
-          model: "mistral-tiny",
+          model: "mistral-small-latest",
           messages: [
             { role: "system", content: "Réponds uniquement par un tableau JSON d'index (0-based) des chaînes qui sont des chaînes de télévision françaises ou généralistes francophones." },
             { role: "user", content: JSON.stringify(batchNames) }
@@ -63,7 +63,7 @@ export async function categorizeAndCreateFrenchGroup(adminUserId: number = 1): P
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${mistralKey}` },
         body: JSON.stringify({
-          model: "mistral-tiny",
+          model: "mistral-small-latest",
           messages: [
             { role: "system", content: "Réponds uniquement par un tableau JSON d'index (0-based) des chaînes qui proviennent de pays africains ou de la diaspora africaine." },
             { role: "user", content: JSON.stringify(batchNames) }

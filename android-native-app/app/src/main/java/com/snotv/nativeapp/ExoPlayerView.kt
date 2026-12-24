@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -37,8 +38,11 @@ fun ExoPlayerView(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var isLoading by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember(streamUrl) { mutableStateOf(true) }
+    var errorMessage by remember(streamUrl) { mutableStateOf<String?>(null) }
+    // Le relais /api/stream n'a pas d'extension : on essaie HLS, puis flux direct.
+    val isRelay = streamUrl.contains("/api/stream?")
+    var asProgressive by remember(streamUrl) { mutableStateOf(false) }
 
     // Intercepter le bouton RETOUR pour quitter le lecteur vidéo
     BackHandler {
@@ -66,7 +70,7 @@ fun ExoPlayerView(
         }
     }
 
-    val exoPlayer = remember(context, streamUrl) {
+    val exoPlayer = remember(context, streamUrl, asProgressive) {
         val loadControl: LoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 15_000,   // démarrer sans attendre plusieurs minutes
@@ -80,7 +84,10 @@ fun ExoPlayerView(
             val dataSourceFactory = OkHttpDataSource.Factory(ProxyManager.buildOkHttpClient())
                 .setUserAgent(Config.DESKTOP_UA)
 
-            val mediaItem = MediaItem.fromUri(Uri.parse(streamUrl))
+            val mediaItem = MediaItem.Builder()
+                .setUri(Uri.parse(streamUrl))
+                .setMimeType(if (isRelay && !asProgressive) MimeTypes.APPLICATION_M3U8 else null)
+                .build()
             val mediaSource = DefaultMediaSourceFactory(context)
                 .setDataSourceFactory(dataSourceFactory)
                 .createMediaSource(mediaItem)
@@ -98,6 +105,12 @@ fun ExoPlayerView(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    val notHls = error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                    if (isRelay && !asProgressive && notHls) {
+                        asProgressive = true
+                        return
+                    }
                     isLoading = false
                     errorMessage = "Erreur de lecture du flux (${error.errorCodeName}). Réessayez ultérieurement."
                 }
@@ -128,6 +141,8 @@ fun ExoPlayerView(
                     )
                 }
             },
+            // Au zapping, rattacher le nouveau lecteur à la vue existante.
+            update = { view -> view.player = exoPlayer },
             modifier = Modifier.fillMaxSize()
         )
 

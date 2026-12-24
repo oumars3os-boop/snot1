@@ -61,7 +61,8 @@ export function sessionCookieOptions(secure: boolean) {
   return {
     httpOnly: true,
     sameSite: "lax" as const,
-    secure: secure || process.env.NODE_ENV === "production",
+    // "secure" uniquement en HTTPS : sinon le navigateur rejette le cookie sur un VPS en HTTP.
+    secure,
     path: "/",
     maxAge: 60 * 60 * 24 * 7,
   };

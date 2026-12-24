@@ -1,0 +1,35 @@
+"use client";
+
+import { useEffect } from "react";
+import { usePathname } from "next/navigation";
+import { Capacitor, registerPlugin } from "@capacitor/core";
+
+const ServerSwitch = registerPlugin<{ use(options: { url: string }): Promise<void> }>("ServerSwitch");
+
+// Envoie le client vers l'adresse choisie par l'administrateur.
+export default function ServerAssignment() {
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (pathname === "/login" || pathname === "/register") return;
+    void (async () => {
+      try {
+        const res = await fetch("/api/client/server", { cache: "no-store" });
+        if (!res.ok) return;
+        const { serverUrl } = await res.json();
+        if (!serverUrl || new URL(serverUrl).origin === window.location.origin) return;
+        if (Capacitor.isNativePlatform()) {
+          await ServerSwitch.use({ url: serverUrl });
+        } else if (!window.sessionStorage.getItem("snot_server_redirect")) {
+          // Une seule redirection par onglet : évite une boucle si les deux bases diffèrent.
+          window.sessionStorage.setItem("snot_server_redirect", "1");
+          window.location.replace(serverUrl);
+        }
+      } catch {
+        // Réseau indisponible : on reste sur l'adresse actuelle.
+      }
+    })();
+  }, [pathname]);
+
+  return null;
+}

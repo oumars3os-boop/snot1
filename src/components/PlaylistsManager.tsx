@@ -1,14 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
+import { SERVERS } from "@/lib/servers";
 
 interface Playlist {
   id: number; name: string; type: string; url: string | null; server: string | null;
-  active: boolean; channelCount: number; movieCount: number; seriesCount: number;
+  address: string | null; active: boolean; channelCount: number; movieCount: number; seriesCount: number;
 }
 
 export default function PlaylistsManager() {
   const [items, setItems] = useState<Playlist[]>([]);
-  const [form, setForm] = useState({ type: "api", name: "", url: "", server: "", username: "", password: "", text: "" });
+  const [form, setForm] = useState({ address: "", type: "api", name: "", url: "", server: "", username: "", password: "", text: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
@@ -34,7 +35,7 @@ export default function PlaylistsManager() {
     setBusy(false);
     if (!res.ok) { setInfo(null); setError(data.error ?? `Erreur ${res.status}`); return; }
     setInfo(summary(data.stats));
-    setForm({ type: "api", name: "", url: "", server: "", username: "", password: "", text: "" });
+    setForm({ address: form.address, type: "api", name: "", url: "", server: "", username: "", password: "", text: "" });
     await load();
   }
   async function refresh(id: number) {
@@ -48,6 +49,15 @@ export default function PlaylistsManager() {
   async function remove(id: number) {
     if (!confirm("Supprimer cette playlist ?")) return;
     await fetch(`/api/playlists/${id}`, { method: "DELETE" });
+    await load();
+  }
+
+  async function assign(id: number, address: string) {
+    setError(null);
+    const res = await fetch(`/api/playlists/${id}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: address || null }),
+    }).catch(() => null);
+    if (!res?.ok) setError("Impossible de changer l'adresse de la playlist.");
     await load();
   }
 
@@ -91,6 +101,10 @@ export default function PlaylistsManager() {
           ))}
         </div>
         <input className={input} placeholder="Nom (optionnel)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <select className={input} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })}>
+          <option value="">Les deux adresses</option>
+          {SERVERS.map((s) => <option key={s.url} value={s.url}>{s.label}</option>)}
+        </select>
         {form.type === "api" && (
           <>
             <input className={input} placeholder="Serveur (http://host:port)" value={form.server} onChange={(e) => setForm({ ...form, server: e.target.value })} />
@@ -118,6 +132,10 @@ export default function PlaylistsManager() {
                 {p.type} · {p.channelCount} chaînes · {p.movieCount} films · {p.seriesCount} séries
               </p>
             </div>
+            <select aria-label="Adresse de la playlist" value={p.address ?? ""} onChange={(e) => assign(p.id, e.target.value)} className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs">
+              <option value="">Les deux</option>
+              {SERVERS.map((s) => <option key={s.url} value={s.url}>{s.label}</option>)}
+            </select>
             <button disabled={busy} onClick={() => refresh(p.id)} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">Rafraîchir</button>
             <button onClick={() => remove(p.id)} className="rounded-lg border border-red-900 px-3 py-1.5 text-xs text-red-400 hover:bg-red-950">Supprimer</button>
           </div>

@@ -5,6 +5,7 @@ export interface NormalizedChannel {
   group: string | null;
   url: string;
   allowed: boolean;
+  address: string | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -47,6 +48,7 @@ export function normalizeChannelList(payload: unknown): NormalizedChannel[] {
       group: firstString(value, ["group", "groupTitle", "group_title", "category_name"]) || null,
       url,
       allowed: value.allowed === true,
+      address: firstString(value, ["address"]) || null,
     }];
   });
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
-import { databaseDiagnostic, getUserById, getClientChannelUrls, setClientChannels, getClientMaxChannels } from "@/lib/db";
+import { databaseDiagnostic, getUserById, getClientChannelUrls, setClientChannels, getClientMaxChannels, getClientServerUrl, setClientServerUrl } from "@/lib/db";
+import { isKnownServer } from "@/lib/servers";
 import { getAllChannels } from "@/lib/catalog";
 import { emitRealtimeEvent } from "@/lib/realtime";
 
@@ -22,7 +23,8 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     return NextResponse.json(
       {
         maxChannels,
-        channels: all.map((c) => ({ id: c.id, name: c.name, logo: c.logo ?? null, group: c.group ?? null, url: c.url, allowed: allowed.has(c.url) })),
+        serverUrl: await getClientServerUrl(u.id),
+        channels: all.map((c) => ({ id: c.id, name: c.name, logo: c.logo ?? null, group: c.group ?? null, url: c.url, address: c.address, allowed: allowed.has(c.url) })),
       },
       { headers: { "Cache-Control": "no-store" } }
     );
@@ -48,6 +50,10 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (!body || typeof body !== "object" || !Array.isArray(body.urls) || body.urls.some((url: unknown) => typeof url !== "string" || !url.trim())) {
     return NextResponse.json({ error: "Liste de chaînes invalide." }, { status: 400 });
   }
+  // Absent : on ne change rien (application TV). null : choix automatique.
+  if (body.serverUrl !== undefined && body.serverUrl !== null && !isKnownServer(body.serverUrl)) {
+    return NextResponse.json({ error: "Adresse de serveur inconnue." }, { status: 400 });
+  }
   const urls = [...new Set<string>(body.urls.map((url: string) => url.trim()))];
 
   const maxChannels = await getClientMaxChannels(u.id);
@@ -63,6 +69,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     return NextResponse.json({ error: "La sélection contient une chaîne qui n'est plus disponible." }, { status: 400 });
   }
   await setClientChannels(u.id, urls);
+  if (body.serverUrl !== undefined) await setClientServerUrl(u.id, body.serverUrl);
 
   // Diffusion de l'événement Temps Réel SSE au client concerné et à l'admin
   emitRealtimeEvent({ type: "channel_update", userId: u.id });

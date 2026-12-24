@@ -1,8 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
 import { signTarget, verifyTarget, type StreamAccess } from "@/lib/stream";
+import { getActiveAppTokenUser, getActiveSessionUser } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
+
+// Un lien signé ne doit plus fonctionner après révocation de la session ou fin d'abonnement.
+// Cache court pour éviter une requête en base à chaque segment HLS.
+const accessCache = new Map<string, number>();
+const ACCESS_CACHE_MS = 15000;
+
+async function isAccessActive(access: StreamAccess): Promise<boolean> {
+  const key = `${access.userId}:${access.sessionJti ?? access.appTokenHash}`;
+  const now = Date.now();
+  if ((accessCache.get(key) ?? 0) > now) return true;
+
+  let active = false;
+  if (access.sessionJti) {
+    const user = await getActiveSessionUser(access.sessionJti, access.userId);
+    active = Boolean(user);
+    if (user && user.role === "client" && user.expires_at) {
+      const expiry = new Date(user.expires_at).getTime();
+      active = Number.isFinite(expiry) && expiry > now;
+    }
+  } else if (access.appTokenHash) {
+    const user = await getActiveAppTokenUser(access.appTokenHash);
+    active = user?.id === access.userId;
+  }
+
+  if (active) {
+    if (accessCache.size > 5000) accessCache.clear();
+    accessCache.set(key, now + ACCESS_CACHE_MS);
+  }
+  return active;
+}
 
 function maskUrl(url: string): string {
   try {
@@ -85,6 +116,9 @@ export async function GET(req: NextRequest) {
 
   const target = verification.url;
   const access = verification.access;
+  if (!(await isAccessActive(access))) {
+    return NextResponse.json({ error: "Session expirée ou révoquée" }, { status: 403 });
+  }
 
   // Journalisation sécurisée sans exposer les identifiants amont en clair
   console.log(`[SnotStream] Requête proxy validée pour l'utilisateur #${access.userId} vers cible: ${maskUrl(target)}`);

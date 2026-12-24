@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, useRef } from "react";
 import Link from "next/link";
 import { formatPhone } from "@/lib/phone";
 import { normalizeChannelList } from "@/lib/channel-response";
+import { SERVERS } from "@/lib/servers";
 import { isYouTubeUrl, getYouTubeEmbedUrl, SystemYouTube } from "@/lib/systemYouTube";
 
 type ChannelRow = ReturnType<typeof normalizeChannelList>[number];
@@ -24,6 +25,7 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
   const [activeTab, setActiveTab] = useState<"all" | "selected">("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [busy, setBusy] = useState(false);
+  const [serverUrl, setServerUrl] = useState("");
   const [saved, setSaved] = useState<string | null>(null);
   const [saveError, setSaveError] = useState(false);
   const [loadState, setLoadState] = useState<"loading" | "error" | "empty" | "success">("loading");
@@ -102,6 +104,7 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
           if (!packsRes.ok || !Array.isArray(packsData?.groups)) {
             setSelectionNotice("Impossible de charger les packs ; la sélection manuelle reste disponible.");
           }
+          setServerUrl(typeof data.serverUrl === "string" ? data.serverUrl : "");
           setMaxChannels(Number.isFinite(nextMax) && nextMax >= 0 ? nextMax : 20000);
           setSelected(new Set(nextChannels.filter((channel) => channel.allowed).map((channel) => channel.url)));
           setLoadState(nextChannels.length === 0 ? "empty" : "success");
@@ -142,9 +145,11 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
         st === "loading" ? true :
         statusFilter === "online" ? st === "online" :
         statusFilter === "offline" ? st === "offline" : true;
-      return matchGroup && matchSearch && matchStatus;
+      // Seulement les playlists de l'adresse choisie pour ce client.
+      const matchAddress = !serverUrl || !c.address || c.address === serverUrl;
+      return matchAddress && matchGroup && matchSearch && matchStatus;
     });
-  }, [tabFiltered, group, search, statusFilter, statuses]);
+  }, [tabFiltered, group, search, statusFilter, statuses, serverUrl]);
 
   // Réinitialiser la page à 1 lors du changement de filtre ou d'onglet
   useEffect(() => {
@@ -262,7 +267,7 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
       const res = await fetch(`/api/clients/${clientId}/channels`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ urls: [...selected] }),
+        body: JSON.stringify({ urls: [...selected], serverUrl: serverUrl || null }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Erreur lors de l'enregistrement.");
@@ -406,6 +411,17 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
           </button>
         </div>
       )}
+
+      {/* Adresse utilisée par ce client */}
+      <label className="block space-y-1 pt-4 text-sm font-semibold text-zinc-300">
+        <span>Adresse utilisée par ce client</span>
+        <select value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} disabled={loadState === "loading" || loadState === "error"} className={input}>
+          <option value="">Automatique (VPS, Railway en secours)</option>
+          {SERVERS.map((s) => (
+            <option key={s.url} value={s.url}>{s.label}</option>
+          ))}
+        </select>
+      </label>
 
       {/* Bouton Enregistrer */}
       <div className="flex items-center gap-3 pt-4">

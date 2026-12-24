@@ -26,7 +26,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   }
   if (body.months !== undefined) {
     const months = Number(body.months);
-    if (months < 1 || months > 12) return NextResponse.json({ error: "Durée invalide (1 à 12 mois)" }, { status: 400 });
+    if (!Number.isInteger(months) || months < 1 || months > 12) return NextResponse.json({ error: "Durée invalide (1 à 12 mois)" }, { status: 400 });
     await updateClientExpiration(u.id, months);
   }
   if (body.vodEnabled !== undefined) {

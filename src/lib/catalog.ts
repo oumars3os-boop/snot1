@@ -44,10 +44,11 @@ export async function pageChannels(user: U, o: PageOpts): Promise<PageResult<Cha
 async function pageXtream(kind: "movie" | "series", o: PageOpts): Promise<PageResult<VodLite>> {
   const q = (o.q ?? "").trim();
   const group = (o.group ?? "").trim();
-  const first = await queryXtreamPage(kind, { q, group, limit: PAGE_SIZE, offset: 0 });
-  const { page, pages } = pageOf(o, first.total);
+  const limit = o.limit && o.limit > 0 ? Math.min(o.limit, 500) : PAGE_SIZE;
+  const first = await queryXtreamPage(kind, { q, group, limit, offset: 0 });
+  const { page, pages } = pageOf(o, first.total, limit);
   const [res, groups] = await Promise.all([
-    page === 1 ? Promise.resolve(first) : queryXtreamPage(kind, { q, group, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }),
+    page === 1 ? Promise.resolve(first) : queryXtreamPage(kind, { q, group, limit, offset: (page - 1) * limit }),
     listXtreamGroups(kind),
   ]);
   return { items: res.items, total: first.total, page, pages, groups };

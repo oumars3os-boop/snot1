@@ -7,6 +7,7 @@
     "cleartext": true,
     "allowNavigation": [
       "135.126.194.109",
+      "snot1-production.up.railway.app",
       "*.snot.tv"
     ]
   },

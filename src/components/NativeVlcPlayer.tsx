@@ -58,11 +58,16 @@ export default function NativeVlcPlayer({
   currentRef.current = currentChannelId;
   callbacksRef.current = { onClosed, onChannelSelected, onUnavailable };
 
+  // La liste (parfois des milliers de chaînes) n'est envoyée que lorsqu'elle change.
   async function pushChannels() {
     if (!startedRef.current || disposedRef.current) return;
-    const list = channelsRef.current;
-    if (list.length) await VlcPlayer.setChannels({ channels: JSON.stringify(list) });
-    if (currentRef.current) await VlcPlayer.setCurrentChannel({ channelId: currentRef.current });
+    await VlcPlayer.setChannels({ channels: JSON.stringify(channelsRef.current) });
+    await pushCurrent();
+  }
+
+  async function pushCurrent() {
+    if (!startedRef.current || disposedRef.current || !currentRef.current) return;
+    await VlcPlayer.setCurrentChannel({ channelId: currentRef.current });
   }
 
   // Écouteurs natifs + arrêt propre au démontage (sans déclencher « closed »).
@@ -107,9 +112,9 @@ export default function NativeVlcPlayer({
           return;
         }
         if (!alive) return;
+        const firstStart = !startedRef.current;
         startedRef.current = true;
-        // Le plugin vide la liste à chaque nouveau démarrage : on la renvoie après play().
-        await pushChannels();
+        if (firstStart) await pushChannels();
       } catch {
         if (alive && !disposedRef.current) callbacksRef.current.onUnavailable();
       }
@@ -120,15 +125,16 @@ export default function NativeVlcPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url]);
 
-  // Liste des chaînes chargée après coup / chaîne courante modifiée.
   useEffect(() => {
     pushChannels().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channels, currentChannelId]);
+  }, [channels]);
 
-  return (
-    <div className="flex h-full w-full items-center justify-center bg-black">
-      <p className="animate-pulse text-sm font-semibold text-zinc-400">Lecteur VLC intégré…</p>
-    </div>
-  );
+  useEffect(() => {
+    pushCurrent().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentChannelId]);
+
+  // Rien à l'écran côté web : seul le lecteur plein écran natif est visible.
+  return <div className="h-full w-full bg-black" />;
 }

@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { safeStorage } from "@/lib/safeStorage";
 import { Capacitor } from "@capacitor/core";
 import { AuthSessionBridge } from "@/lib/authSessionBridge";
+import ServerPicker from "./ServerPicker";
 
 type Audience = "admin" | "client" | "any";
 
@@ -97,6 +98,7 @@ function AuthFormContent({ mode, audience, notice }: { mode: "login" | "register
           {mode === "login" ? "Adresse MAC (ou téléphone) et mot de passe." : "Créez un compte administrateur (premier compte ou option développeur)."}
         </p>
         {notice && <p className="mb-4 rounded-lg border border-red-900/60 bg-red-950/30 p-3 text-xs text-red-300">{notice}</p>}
+        {mode === "login" && <ServerPicker />}
         <form method="post" action={`/api/auth/${mode}`} onSubmit={submit} className="space-y-3" autoComplete="on">
           <input
             value={phone} onChange={(e) => setPhone(e.target.value)}

@@ -1,5 +1,7 @@
+import { deduplicateAndPrioritizeChannels, filterAllowedChannels, sortChannels, type Channel } from "./channels";
+import { AFRICA_FOLDER, FOOT_FOLDER, isAfrican, isFrenchFootball } from "./priority";
 import { headers } from "next/headers";
-import { SERVERS } from "./servers";
+import { SERVERS, NEW_SERVER_URL, OLD_SERVER_URL } from "./servers";
 import { createClient, type Client as LibsqlClient } from "@libsql/client";
 import { Pool } from "pg";
 
@@ -224,6 +226,8 @@ function ddl(pgMode: boolean): string[] {
     `CREATE TABLE IF NOT EXISTS subscriptions (
       id ${id}, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       statut TEXT NOT NULL DEFAULT 'actif', nb_chaines_max INTEGER NOT NULL DEFAULT 20000)`,
+    `CREATE TABLE IF NOT EXISTS channel_health (
+      url TEXT PRIMARY KEY, score INTEGER NOT NULL, checked_at TEXT NOT NULL)`,
   ];
 }
 
@@ -351,6 +355,18 @@ async function migrateSchema(pgMode: boolean): Promise<void> {
   }
 }
 
+// Une seule fois : les comptes clients déjà créés sans adresse restent sur l'ancienne (Railway).
+// Ensuite, seul l'administrateur change l'adresse d'un compte.
+async function keepOldAccountsOnOldServer(): Promise<void> {
+  const name = "old-accounts-on-railway";
+  await q(`CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY)`);
+  if ((await q(`SELECT 1 AS ok FROM app_migrations WHERE name = ?`, [name])).length) return;
+  await tx([
+    { text: `UPDATE users SET server_url = ? WHERE role = 'client' AND server_url IS NULL`, args: [OLD_SERVER_URL] },
+    { text: `INSERT INTO app_migrations (name) VALUES (?) ON CONFLICT DO NOTHING`, args: [name] },
+  ]);
+}
+
 export function ensureDb(): Promise<void> {
   if (!g.__snotInit) {
     g.__snotInit = (async () => {
@@ -363,6 +379,7 @@ export function ensureDb(): Promise<void> {
         await libsql().executeMultiple(stmts.join(";\n"));
       }
       await migrateSchema(pgMode);
+      await keepOldAccountsOnOldServer();
       await q(`CREATE INDEX IF NOT EXISTS idx_xtream_list ON xtream_items (playlist_id, kind, name)`);
       await q(`CREATE INDEX IF NOT EXISTS idx_xtream_group ON xtream_items (playlist_id, kind, "group")`);
       await q(`CREATE INDEX IF NOT EXISTS idx_channels_group ON playlist_channels (playlist_id, "group")`);
@@ -486,6 +503,8 @@ export async function getUserById(id: number): Promise<UserRow | null> {
 export async function createUser(phone: string, passwordHash: string, role: "admin" | "client", name?: string, email?: string, mac?: string): Promise<UserRow> {
   await ensureDb();
   await q(`INSERT INTO users (phone, mac, password_hash, role, name, email) VALUES (?, ?, ?, ?, ?, ?)`, [phone || null, mac || null, passwordHash, role, name || null, email || null]);
+  // Nouveau compte client : nouvelle adresse (VPS, port 3000).
+  if (role === "client" && phone) await q(`UPDATE users SET server_url = ? WHERE phone = ?`, [NEW_SERVER_URL, phone]);
   const r = mac ? await q(`SELECT * FROM users WHERE mac = ?`, [mac]) : await q(`SELECT * FROM users WHERE phone = ?`, [phone]);
   if (!r[0]) throw new Error("Création du compte impossible (la base n'a rien renvoyé).");
   return r[0] as UserRow;
@@ -980,126 +999,127 @@ export async function getClientFavoriteUrls(clientId: number): Promise<{ isCusto
 }
 
 export async function getClientFavoriteIds(clientId: number): Promise<string[]> {
-  await ensureDb();
-  const userRow = (await q(`SELECT favorites_customized FROM users WHERE id = ?`, [clientId]))[0];
-  const isCustomized = Number(userRow?.favorites_customized ?? 0) !== 0;
-  const rows = await q(
-    `SELECT DISTINCT pc.playlist_id, pc.idx
-     FROM playlist_channels pc
-     JOIN playlists p ON p.id = pc.playlist_id
-     JOIN client_channels cc ON cc.client_id = ? AND cc.channel_url = pc.url
-     WHERE p.active = 1${await addressFilter()}
-       AND (? = 0 OR EXISTS (
-         SELECT 1 FROM client_favorites cf
-         WHERE cf.client_id = ? AND cf.channel_url = pc.url
-       ))
-     ORDER BY pc.playlist_id, pc.idx`,
-    [clientId, isCustomized ? 1 : 0, clientId]
-  );
-  return rows.map((row) => `${row.playlist_id}::${row.idx}`);
+  const favorites = new Set((await getClientFavoriteUrls(clientId)).urls);
+  return filterAllowedChannels(await visibleChannels(clientId), favorites).map((c) => c.id);
 }
 
 export async function toggleClientFavorite(clientId: number, channelUrl: string): Promise<{ isCustomized: boolean; isFav: boolean; urls: string[] }> {
   await ensureDb();
   // Sécurité 403 : Vérifier que la chaîne est bien assignée au client
-  const isAllowed = await isChannelAllowedForClient(clientId, channelUrl);
-  if (!isAllowed) {
+  if (!(await isChannelAllowedForClient(clientId, channelUrl))) {
     throw new Error("Chaîne non autorisée pour ce client");
   }
 
-  const userRow = (await q(`SELECT favorites_customized FROM users WHERE id = ?`, [clientId]))[0];
-  let isCustomized = Number(userRow?.favorites_customized ?? 0) !== 0;
+  const assigned = await getClientChannelUrls(clientId);
+  const channel = (await visibleChannels(clientId)).find((c) => c.fallbackUrls?.includes(channelUrl));
+  // Les favoris portent sur les adresses attribuées au client, quelle que soit la version affichée.
+  const targets = assigned.filter((u) => u === channelUrl || channel?.fallbackUrls?.includes(u));
 
-  if (!isCustomized) {
+  const userRow = (await q(`SELECT favorites_customized FROM users WHERE id = ?`, [clientId]))[0];
+  if (Number(userRow?.favorites_customized ?? 0) === 0) {
     // Premier basculement : figer l'état actuel complet dans client_favorites et marquer la personnalisation
-    const assignedUrls = await getClientChannelUrls(clientId);
     const stmts: Stmt[] = [{ text: `UPDATE users SET favorites_customized = 1 WHERE id = ?`, args: [clientId] }];
-    for (const part of chunk(assignedUrls, 300)) {
+    for (const part of chunk(assigned, 300)) {
       stmts.push({
         text: `INSERT INTO client_favorites (client_id, channel_url) VALUES ${part.map(() => "(?, ?)").join(", ")} ON CONFLICT DO NOTHING`,
         args: part.flatMap((u) => [clientId, u]),
       });
     }
     await tx(stmts);
-    isCustomized = true;
   }
 
-  const existing = await q(`SELECT 1 FROM client_favorites WHERE client_id = ? AND channel_url = ?`, [clientId, channelUrl]);
-  let isFav = false;
-
-  if (existing.length > 0) {
-    await q(`DELETE FROM client_favorites WHERE client_id = ? AND channel_url = ?`, [clientId, channelUrl]);
-    isFav = false;
-  } else {
-    await q(`INSERT INTO client_favorites (client_id, channel_url) VALUES (?, ?) ON CONFLICT DO NOTHING`, [clientId, channelUrl]);
-    isFav = true;
+  const current = new Set((await getClientFavoriteUrls(clientId)).urls);
+  const isFav = !targets.some((u) => current.has(u));
+  for (const u of targets) {
+    if (isFav) await q(`INSERT INTO client_favorites (client_id, channel_url) VALUES (?, ?) ON CONFLICT DO NOTHING`, [clientId, u]);
+    else await q(`DELETE FROM client_favorites WHERE client_id = ? AND channel_url = ?`, [clientId, u]);
   }
 
-  const favData = await getClientFavoriteUrls(clientId);
-  return { isCustomized: true, isFav, urls: favData.urls };
+  return { isCustomized: true, isFav, urls: (await getClientFavoriteUrls(clientId)).urls };
 }
 
-// ── Catalogue paginé (recherche + filtre par groupe faits en SQL) ─────────────
+// Premier plan : chaînes africaines, puis foot en français (règles + dossiers remplis par l'IA).
+async function byPriority<T extends { name: string; group?: string; url: string; fallbackUrls?: string[] }>(channels: T[]): Promise<T[]> {
+  const rows = await q(
+    `SELECT g.name, c.channel_url FROM channel_groups g JOIN channel_group_channels c ON c.group_id = g.id WHERE g.name IN (?, ?)`,
+    [AFRICA_FOLDER, FOOT_FOLDER]);
+  const african = new Set(rows.filter((r) => r.name === AFRICA_FOLDER).map((r) => String(r.channel_url)));
+  const foot = new Set(rows.filter((r) => r.name === FOOT_FOLDER).map((r) => String(r.channel_url)));
+  const rank = (c: T) => {
+    const urls = [c.url, ...(c.fallbackUrls ?? [])];
+    if (isAfrican(c.name, c.group) || urls.some((u) => african.has(u))) return 0;
+    if (isFrenchFootball(c.name, c.group) || urls.some((u) => foot.has(u))) return 1;
+    return 2;
+  };
+  return channels.map((c) => ({ c, r: rank(c) })).sort((a, b) => a.r - b.r).map((x) => x.c);
+}
+
+// ── Santé des flux ───────────────────────────────────────────────────────────
+export async function getChannelHealth(): Promise<Map<string, number>> {
+  await ensureDb();
+  return new Map((await q(`SELECT url, score FROM channel_health`)).map((r) => [String(r.url), Number(r.score)]));
+}
+export async function saveChannelHealth(url: string, score: number): Promise<void> {
+  await q(`INSERT INTO channel_health (url, score, checked_at) VALUES (?, ?, ?)
+    ON CONFLICT (url) DO UPDATE SET score = excluded.score, checked_at = excluded.checked_at`, [url, score, new Date().toISOString()]);
+}
+/** Versions en double jamais testées, ou testées il y a plus de 6 heures. */
+export async function listUrlsToCheck(): Promise<string[]> {
+  await ensureDb();
+  const fresh = new Set((await q(`SELECT url FROM channel_health WHERE checked_at > ?`,
+    [new Date(Date.now() - 6 * 3600_000).toISOString()])).map((r) => String(r.url)));
+  const urls = (await listUniqueChannels()).filter((c) => (c.fallbackUrls?.length ?? 0) > 1).flatMap((c) => c.fallbackUrls!);
+  return urls.filter((u) => !fresh.has(u));
+}
+
+/** Catalogue sans doublons ; byAddress limite aux playlists de l'adresse utilisée. */
+export async function listUniqueChannels(byAddress = false): Promise<Channel[]> {
+  await ensureDb();
+  const rows = await q(
+    `SELECT pc.playlist_id, pc.idx, pc.name, pc.logo, pc."group" AS grp, pc.url, p.address
+     FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id
+     WHERE p.active = 1${byAddress ? await addressFilter() : ""} ORDER BY pc.playlist_id, pc.idx`);
+  const all = rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string, address: (x.address as string) || null }));
+  return byPriority(sortChannels(deduplicateAndPrioritizeChannels(all, await getChannelHealth())));
+}
+
+/** Remplace chaque adresse par celle de la version retenue (dossiers, sélections). */
+export async function canonicalUrls(urls: string[], channels?: Channel[]): Promise<string[]> {
+  const best = new Map<string, string>();
+  for (const c of channels ?? await listUniqueChannels()) for (const u of c.fallbackUrls ?? [c.url]) best.set(u, c.url);
+  return [...new Set(urls.map((u) => best.get(u) ?? u))];
+}
+
+// ── Catalogue paginé ─────────────────────────────────────────────────────────
 export interface CatalogQuery { clientId?: number | null; q?: string; group?: string; limit: number; offset: number; }
 
-async function clientRestriction(clientId?: number | null): Promise<{ sql: string; args: any[] }> {
-  if (!clientId) return { sql: "", args: [] };
-  const n = Number((await q(`SELECT COUNT(*) AS n FROM client_channels WHERE client_id = ?`, [clientId]))[0]?.n ?? 0);
-  if (n === 0) {
-    // Aucune chaîne autorisée par l'administrateur pour ce client → Retourne 0 chaîne (état vide propre)
-    return { sql: ` AND 1 = 0`, args: [] };
-  }
-  // Seules les chaînes explicitement autorisées par l'administrateur sont retournées
-  return { sql: ` AND pc.url IN (SELECT channel_url FROM client_channels WHERE client_id = ?)`, args: [clientId] };
+// Un client autorisé pour une version d'une chaîne reçoit la meilleure version de cette chaîne.
+async function visibleChannels(clientId?: number | null): Promise<Channel[]> {
+  const channels = await listUniqueChannels(Boolean(clientId));
+  if (!clientId) return channels;
+  const allowed = new Set(await getClientChannelUrls(clientId));
+  return filterAllowedChannels(channels, allowed);
 }
 
 export async function queryChannelsPage(o: CatalogQuery) {
-  await ensureDb();
-  const r = await clientRestriction(o.clientId);
-  let where = `WHERE p.active = 1${o.clientId ? await addressFilter() : ""}` + r.sql;
-  const args: any[] = [...r.args];
-  if (o.q) { where += ` AND LOWER(pc.name) LIKE ? ESCAPE '\\'`; args.push(`%${likeEsc(o.q.toLowerCase())}%`); }
-  if (o.group) { where += ` AND pc."group" = ?`; args.push(o.group); }
-  const from = `FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id ${where}`;
-  const rows = await q(`SELECT pc.playlist_id, pc.idx, pc.name, pc.logo, pc."group" AS grp, pc.url ${from} ORDER BY pc.playlist_id, pc.idx`, args);
-
-  const rawChannels = rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string }));
-  const { deduplicateAndPrioritizeChannels, sortChannels } = await import("./channels");
-  const processed = sortChannels(deduplicateAndPrioritizeChannels(rawChannels));
-
-  const start = o.offset;
-  const end = start + o.limit;
-  const sliced = processed.slice(start, end);
-
+  let list = await visibleChannels(o.clientId);
+  const search = o.q?.toLowerCase();
+  if (search) list = list.filter((c) => c.names?.some((n) => n.toLowerCase().includes(search)));
+  if (o.group) list = list.filter((c) => c.groups?.includes(o.group!));
   return {
-    total: processed.length,
-    items: sliced.map((c) => ({ id: c.id, name: c.name, logo: c.logo, group: c.group })),
+    total: list.length,
+    items: list.slice(o.offset, o.offset + o.limit).map((c) => ({ id: c.id, name: c.name, logo: c.logo, group: c.group })),
   };
 }
 export async function listChannelGroups(clientId?: number | null): Promise<string[]> {
-  await ensureDb();
-  const r = await clientRestriction(clientId);
-  const rows = await q(
-    `SELECT DISTINCT pc."group" AS grp FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id
-     WHERE p.active = 1${clientId ? await addressFilter() : ""} AND pc."group" IS NOT NULL AND pc."group" <> ''${r.sql} ORDER BY grp`, r.args);
-  return rows.map((x) => x.grp as string);
+  return [...new Set((await visibleChannels(clientId)).flatMap((c) => c.groups ?? []))].sort();
 }
 /** Chaîne précédente / suivante dans le même ordre que la liste (pour le zapping). */
 export async function neighborChannels(clientId: number | null, playlistId: number, idx: number) {
-  await ensureDb();
-  // Même ordre (tri + dédoublonnage) que la liste affichée.
-  const { items } = await queryChannelsPage({ clientId, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
-  const position = items.findIndex((c) => c.id === `${playlistId}::${idx}`);
-  if (position >= 0) return { prev: items[position - 1]?.id ?? null, next: items[position + 1]?.id ?? null };
-  // Variante masquée par le dédoublonnage : repli sur l'ordre de la playlist.
-  const r = await clientRestriction(clientId);
-  const base = `FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id WHERE p.active = 1${clientId ? await addressFilter() : ""}${r.sql}`;
-  const [prev, next] = await Promise.all([
-    q(`SELECT pc.playlist_id, pc.idx ${base} AND (pc.playlist_id < ? OR (pc.playlist_id = ? AND pc.idx < ?)) ORDER BY pc.playlist_id DESC, pc.idx DESC LIMIT 1`, [...r.args, playlistId, playlistId, idx]),
-    q(`SELECT pc.playlist_id, pc.idx ${base} AND (pc.playlist_id > ? OR (pc.playlist_id = ? AND pc.idx > ?)) ORDER BY pc.playlist_id, pc.idx LIMIT 1`, [...r.args, playlistId, playlistId, idx]),
-  ]);
-  const id = (x?: any) => (x ? `${x.playlist_id}::${x.idx}` : null);
-  return { prev: id(prev[0]), next: id(next[0]) };
+  const list = await visibleChannels(clientId);
+  const position = list.findIndex((c) => c.ids?.includes(`${playlistId}::${idx}`));
+  if (position < 0) return { prev: null, next: null };
+  return { prev: list[position - 1]?.id ?? null, next: list[position + 1]?.id ?? null };
 }
 export async function getChannelRow(playlistId: number, idx: number) {
   await ensureDb();
@@ -1111,7 +1131,9 @@ export async function getChannelRow(playlistId: number, idx: number) {
 export async function isChannelAllowedForClient(clientId: number, url: string): Promise<boolean> {
   await ensureDb();
   const r = await q(`SELECT 1 AS ok FROM client_channels WHERE client_id = ? AND channel_url = ?`, [clientId, url]);
-  return r.length > 0;
+  if (r.length > 0) return true;
+  // Autre version d'une chaîne autorisée.
+  return (await visibleChannels(clientId)).some((c) => c.fallbackUrls?.includes(url));
 }
 export async function activeLiveChannelUrl(url: string): Promise<string | null> {
   await ensureDb();
@@ -1135,7 +1157,7 @@ export async function listAllChannelsFlat() {
   const rows = await q(
     `SELECT pc.playlist_id, pc.idx, pc.name, pc.logo, pc."group" AS grp, pc.url, p.address
      FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id WHERE p.active = 1 ORDER BY pc.playlist_id, pc.idx`);
-  return rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string, address: (x.address as string) || null }));
+  return byPriority(rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string, address: (x.address as string) || null })));
 }
 
 export async function queryXtreamPage(kind: "movie" | "series", o: { q?: string; group?: string; limit: number; offset: number }) {

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { safeStorage } from "@/lib/safeStorage";
 
 const ServerSwitch = registerPlugin<{ use(options: { url: string }): Promise<void> }>("ServerSwitch");
 
@@ -14,6 +15,8 @@ export default function ServerAssignment() {
     if (pathname === "/login" || pathname === "/register") return;
     void (async () => {
       try {
+        // Adresse choisie à la main sur l'écran de connexion (web ; l'application le gère elle-même).
+        if (!Capacitor.isNativePlatform() && safeStorage.getItem("snot_server_manual") === window.location.origin) return;
         const res = await fetch("/api/client/server", { cache: "no-store" });
         if (!res.ok) return;
         const { serverUrl } = await res.json();

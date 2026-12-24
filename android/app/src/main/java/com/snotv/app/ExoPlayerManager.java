@@ -22,9 +22,9 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.annotation.OptIn;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.common.PlaybackException;
@@ -133,10 +133,6 @@ public class ExoPlayerManager {
     private ListView channelList;
     private ChannelAdapter channelAdapter;
     private TextView statusOverlay;
-    private LinearLayout bufferOverlay;
-    private TextView bufferStatusText;
-    private ProgressBar networkBufferBar;
-    private ProgressBar playbackReadyBar;
     private View webView;
     private Runnable onClose;
     private ChannelSelectionListener channelSelectionListener;
@@ -147,6 +143,8 @@ public class ExoPlayerManager {
     private Map<String, String> activeHeaders = new HashMap<>();
     private String currentChannelId;
     private int selectedChannelIndex;
+    private TextView drawerHeading;
+    private boolean drawerDismissed; // fermé volontairement avec Retour
     private String playbackStatus = "";
     private String numberBuffer = "";
     private int playbackGeneration;
@@ -161,7 +159,6 @@ public class ExoPlayerManager {
     private Runnable overlayTimeout;
     private Runnable playbackHealthCheck;
     private Runnable networkLossTimeout;
-    private int networkBufferPercent;
 
     // --- Système de Réservoir de Cache Disque & Mémoire (SimpleCache) ---
     private static SimpleCache downloadReservoirCache;
@@ -248,18 +245,15 @@ public class ExoPlayerManager {
         if (playbackState == Player.STATE_BUFFERING) {
             hasVideoOutput = false;
             Log.d(TAG_BUF, "[SnotBuffer] Remplissage du réservoir & préchargement en cours...");
-            networkBufferPercent = exoPlayer.getBufferedPercentage();
         } else if (playbackState == Player.STATE_READY) {
             hasVideoOutput = true;
             playbackAttempt = 0;
             playbackFailureReported = false;
-            networkBufferPercent = 100;
             Log.d(TAG_VID, "[SnotVideo] Lecture fluide prête depuis le réservoir (STATE_READY).");
         } else if (playbackState == Player.STATE_ENDED) {
             Log.w(TAG_VID, "[SnotVideo] Flux terminé (STATE_ENDED).");
             retryOrReportPlaybackFailure(playbackGeneration);
         }
-        updateBufferOverlay();
     }
 
     private void handlePlaybackError(PlaybackException error) {
@@ -290,7 +284,7 @@ public class ExoPlayerManager {
         cancelPlaybackTasks();
         if (replacingPlayback) {
             playbackGeneration++;
-            closeChannelDrawer();
+            if (statusOverlay != null) statusOverlay.setVisibility(View.GONE);
             stopExoPlayer();
         } else {
             String nextPlaybackStatus = playbackStatus;
@@ -302,8 +296,6 @@ public class ExoPlayerManager {
         playbackFailureReported = false;
         hasVideoOutput = false;
         networkStallDetected = false;
-        networkBufferPercent = 0;
-        updateBufferOverlay();
         createExoPlayer(playbackGeneration);
 
         onClose = closeListener;
@@ -344,15 +336,6 @@ public class ExoPlayerManager {
             statusParams.setMargins(margin, margin, margin, margin);
             overlay.addView(statusOverlay, statusParams);
 
-            bufferOverlay = createBufferOverlay();
-            FrameLayout.LayoutParams bufferParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            );
-            bufferParams.setMargins(dp(24), 0, dp(24), dp(24));
-            overlay.addView(bufferOverlay, bufferParams);
-
             root.addView(overlay, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -364,7 +347,7 @@ public class ExoPlayerManager {
                 if (mainActivity.getBridge() != null && mainActivity.getBridge().getWebView() != null) {
                     webView = mainActivity.getBridge().getWebView();
                     webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-                    webView.setVisibility(View.GONE);
+                    webView.setVisibility(View.INVISIBLE);
                 }
             }
         }
@@ -374,14 +357,16 @@ public class ExoPlayerManager {
             if (networkAvailable) {
                 startPlaybackAttempt(playbackGeneration);
             } else {
-                updateBufferOverlay();
                 scheduleNetworkLossTimeout(playbackGeneration);
             }
         } catch (RuntimeException error) {
             stop(false);
             throw error;
         }
-        overlay.requestFocus();
+        if (drawer == null) {
+            overlay.requestFocus();
+            if (!channels.isEmpty() && !drawerDismissed) openChannelDrawer();
+        }
     }
 
     private void startPlaybackAttempt(int generation) {
@@ -441,6 +426,7 @@ public class ExoPlayerManager {
         mainHandler.postDelayed(() -> {
             if (generation == playbackGeneration && overlay != null && exoPlayer != null) {
                 Log.w(TAG_NET, "[SnotNetwork] Tentative de lecture depuis le réservoir (" + playbackAttempt + "/3)...");
+                exoPlayer.seekToDefaultPosition();
                 exoPlayer.prepare();
                 exoPlayer.play();
             }
@@ -505,12 +491,13 @@ public class ExoPlayerManager {
             activity.runOnUiThread(() -> {
                 if (available) {
                     Log.d(TAG_NET, "[SnotNetwork] Réseau rétabli — remplissage du réservoir relancé.");
-                    if (exoPlayer != null && !exoPlayer.isPlaying()) {
+                    if (playbackFailureReported) {
+                        boostPlayback();
+                    } else if (exoPlayer != null && !exoPlayer.isPlaying()) {
                         exoPlayer.play();
                     }
                 } else {
                     Log.w(TAG_NET, "[SnotNetwork] Réseau coupé — lecture maintenue depuis le réservoir (jusqu'à 1 minute)...");
-                    updateBufferOverlay();
                     scheduleNetworkLossTimeout(playbackGeneration);
                 }
             });
@@ -531,17 +518,19 @@ public class ExoPlayerManager {
         cancelNetworkLossTimeout();
     }
 
+    // Ne ferme jamais le plein écran : on affiche l'erreur et la liste reste utilisable.
     private void reportPlaybackFailure() {
-        if (playbackFailureReported || activeSessionId == null) return;
+        if (playbackFailureReported || activeSessionId == null || statusOverlay == null) return;
         playbackFailureReported = true;
-        String sessionId = activeSessionId;
-        PlaybackErrorListener listener = playbackErrorListener;
-        activity.runOnUiThread(() -> {
-            stop(false);
-            if (listener != null) {
-                listener.onPlaybackError(sessionId, "Échec de lecture ou réservoir épuisé.");
-            }
-        });
+        if (overlayTimeout != null) mainHandler.removeCallbacks(overlayTimeout);
+        PlaybackException error = exoPlayer == null ? null : exoPlayer.getPlayerError();
+        String reason = !networkAvailable ? "réseau coupé"
+            : error != null ? error.getErrorCodeName() : "le flux ne répond pas";
+        statusOverlay.setText("Chaîne indisponible (" + reason + "). Choisissez-en une autre.");
+        statusOverlay.setVisibility(View.VISIBLE);
+        statusOverlay.bringToFront();
+        drawerDismissed = false;
+        if (!channels.isEmpty()) openChannelDrawer();
     }
 
     public void stop() {
@@ -553,9 +542,9 @@ public class ExoPlayerManager {
         playbackGeneration++;
         activeSessionId = null;
         activeUrl = null;
+        if (notifyClose) drawerDismissed = false;
         hasVideoOutput = false;
         networkStallDetected = false;
-        networkBufferPercent = 0;
 
         stopExoPlayer();
         if (exoPlayer != null) {
@@ -565,13 +554,13 @@ public class ExoPlayerManager {
             } catch (Exception ignored) {}
         }
 
+        closeChannelDrawer();
         if (overlay != null) {
             FrameLayout root = activity.findViewById(android.R.id.content);
             root.removeView(overlay);
             overlay = null;
             playerView = null;
             statusOverlay = null;
-            bufferOverlay = null;
         }
 
         if (webView != null) {
@@ -600,6 +589,7 @@ public class ExoPlayerManager {
 
     public boolean handleBack() {
         if (drawer != null) {
+            drawerDismissed = true;
             closeChannelDrawer();
             return true;
         }
@@ -623,11 +613,25 @@ public class ExoPlayerManager {
                 ));
             }
         } catch (JSONException ignored) {}
-        channelSelectionListener = selectionListener;
+        // updateVlcChannels passe null : garder l'écouteur posé par play().
+        if (selectionListener != null) channelSelectionListener = selectionListener;
+        updateSelectedIndex();
+        if (channels.isEmpty()) {
+            closeChannelDrawer();
+        } else if (drawer != null) {
+            drawerHeading.setText("Sélection des chaînes (" + channels.size() + ")");
+            channelList.setFocusable(true);
+            channelAdapter.notifyDataSetChanged();
+            positionSelectedChannel();
+        } else if (overlay != null && !drawerDismissed) {
+            openChannelDrawer();
+        }
     }
 
     public void setCurrentChannel(String channelId) {
         currentChannelId = channelId;
+        updateSelectedIndex();
+        updateVisibleStatus();
     }
 
     public void setPlaybackStatus(String status) {
@@ -683,7 +687,13 @@ public class ExoPlayerManager {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 return false;
             }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                consumedDpadKeys.add(keyCode);
+                zapChannel(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
+                return true;
+            }
+            if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
+                && channelList != null && channelList.hasFocus()) {
                 consumedDpadKeys.add(keyCode);
                 int pos = channelList != null ? channelList.getSelectedItemPosition() : selectedChannelIndex;
                 if (pos == ListView.INVALID_POSITION) pos = selectedChannelIndex;
@@ -694,6 +704,7 @@ public class ExoPlayerManager {
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             consumedDpadKeys.add(keyCode);
+            drawerDismissed = false;
             openChannelDrawer();
             return true;
         }
@@ -757,15 +768,18 @@ public class ExoPlayerManager {
 
     public boolean boostPlayback() {
         if (overlay == null || activeUrl == null) return false;
-        playbackGeneration++;
+        // Même génération : sinon les événements du lecteur seraient ignorés.
         cancelPlaybackTasks();
+        playbackAttempt = 0;
+        playbackFailureReported = false;
+        if (statusOverlay != null) statusOverlay.setVisibility(View.GONE);
         startPlaybackAttempt(playbackGeneration);
-        showTransientMessage("Actualisation du flux depuis le réservoir...", 2000);
         return true;
     }
 
     private void openChannelDrawer() {
         if (overlay == null || drawer != null) return;
+        updateSelectedIndex();
         drawer = new FrameLayout(activity);
         drawer.setBackgroundColor(0xD9000000);
         drawer.setElevation(1100f * activity.getResources().getDisplayMetrics().density);
@@ -775,7 +789,8 @@ public class ExoPlayerManager {
         content.setPadding(dp(16), dp(16), dp(16), dp(16));
 
         TextView heading = new TextView(activity);
-        heading.setText("Sélection des chaînes");
+        drawerHeading = heading;
+        heading.setText("Sélection des chaînes (" + channels.size() + ")");
         heading.setTextColor(Color.WHITE);
         heading.setTextSize(18f);
         heading.setPadding(dp(8), dp(4), dp(8), dp(12));
@@ -784,9 +799,14 @@ public class ExoPlayerManager {
             ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
+        Button previousButton = new Button(activity);
+        previousButton.setText("▲ Chaîne précédente");
+        previousButton.setOnClickListener(view -> zapChannel(-1));
+        content.addView(previousButton);
+
         channelList = new ListView(activity);
         channelList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
-        channelList.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        channelList.setSelector(new ColorDrawable(0xFF8A7FFF)); // curseur visible
         channelList.setFocusable(true);
         channelList.setFocusableInTouchMode(true);
         channelAdapter = new ChannelAdapter();
@@ -806,6 +826,11 @@ public class ExoPlayerManager {
             1f
         ));
 
+        Button nextButton = new Button(activity);
+        nextButton.setText("▼ Chaîne suivante");
+        nextButton.setOnClickListener(view -> zapChannel(1));
+        content.addView(nextButton);
+
         Button boostButton = new Button(activity);
         boostButton.setText("Optimiser le lecteur");
         boostButton.setFocusable(true);
@@ -816,7 +841,7 @@ public class ExoPlayerManager {
         ));
 
         TextView hint = new TextView(activity);
-        hint.setText("↑ ↓ Parcourir   OK Choisir   Retour Fermer");
+        hint.setText("↑ ↓ Parcourir   OK Choisir   Retour Masquer");
         hint.setTextColor(0xFFB8B8C2);
         hint.setTextSize(11f);
         hint.setPadding(dp(8), dp(12), dp(8), dp(4));
@@ -864,6 +889,7 @@ public class ExoPlayerManager {
         if (drawer == null) return;
         overlay.removeView(drawer);
         drawer = null;
+        drawerHeading = null;
         if (channelList != null) {
             channelList.setAdapter(null);
             channelList = null;
@@ -879,7 +905,7 @@ public class ExoPlayerManager {
         currentChannelId = channel.id;
         selectedChannelIndex = position;
         updateVisibleStatus();
-        closeChannelDrawer();
+        if (channelList != null) channelList.setSelection(position);
         if (channelSelectionListener != null) {
             channelSelectionListener.onChannelSelected(channel.id);
         }
@@ -904,73 +930,6 @@ public class ExoPlayerManager {
     private void updateVisibleStatus() {
         if (channelAdapter != null) {
             channelAdapter.notifyDataSetChanged();
-        }
-    }
-
-    private LinearLayout createBufferOverlay() {
-        LinearLayout container = new LinearLayout(activity);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(dp(14), dp(10), dp(14), dp(10));
-        container.setBackgroundColor(0xCC111111);
-        container.setVisibility(View.GONE);
-
-        bufferStatusText = new TextView(activity);
-        bufferStatusText.setTextColor(Color.WHITE);
-        bufferStatusText.setTextSize(12f);
-        container.addView(bufferStatusText, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-
-        TextView networkLabel = new TextView(activity);
-        networkLabel.setText("Réservoir Vidéo & Cache Actif");
-        networkLabel.setTextColor(0xFFE0E0E0);
-        networkLabel.setTextSize(10f);
-        container.addView(networkLabel);
-        networkBufferBar = createProgressBar();
-        container.addView(networkBufferBar, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(6)
-        ));
-
-        TextView playbackLabel = new TextView(activity);
-        playbackLabel.setText("Sortie vidéo");
-        playbackLabel.setTextColor(0xFFE0E0E0);
-        playbackLabel.setTextSize(10f);
-        playbackLabel.setPadding(0, dp(5), 0, 0);
-        container.addView(playbackLabel);
-        playbackReadyBar = createProgressBar();
-        container.addView(playbackReadyBar, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(6)
-        ));
-        return container;
-    }
-
-    private ProgressBar createProgressBar() {
-        ProgressBar progress = new ProgressBar(
-            activity,
-            null,
-            android.R.attr.progressBarStyleHorizontal
-        );
-        progress.setMax(100);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF49D17D));
-        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF44444A));
-        return progress;
-    }
-
-    private void updateBufferOverlay() {
-        if (bufferOverlay == null || networkBufferBar == null || playbackReadyBar == null) return;
-        networkBufferBar.setProgress(networkAvailable ? networkBufferPercent : 0);
-        playbackReadyBar.setProgress(hasVideoOutput ? 100 : 0);
-        if (!networkAvailable) {
-            bufferStatusText.setText("Réseau coupé — lecture maintenue depuis le réservoir (jusqu'à 1 min)");
-            bufferOverlay.setVisibility(View.VISIBLE);
-        } else if (!hasVideoOutput) {
-            bufferStatusText.setText("Chargement depuis le réservoir vidéo…");
-            bufferOverlay.setVisibility(View.VISIBLE);
-        } else {
-            bufferOverlay.setVisibility(View.GONE);
         }
     }
 
@@ -1043,7 +1002,7 @@ public class ExoPlayerManager {
             holder.group.setText(ch.group != null ? ch.group : "");
             holder.placeholder.setText(ch.name.substring(0, Math.min(2, ch.name.length())).toUpperCase());
 
-            boolean isSelected = position == selectedChannelIndex || ch.id.equals(currentChannelId);
+            boolean isSelected = ch.id.equals(currentChannelId);
             row.setBackgroundColor(isSelected ? 0xFF5B4FE9 : 0x00000000);
 
             String logoUrl = ch.logo;

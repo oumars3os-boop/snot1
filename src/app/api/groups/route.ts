@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
-import { createSavedChannelGroup, listSavedChannelGroups } from "@/lib/db";
+import { createSavedChannelGroup, listSavedChannelGroups, canonicalUrls, listUniqueChannels } from "@/lib/db";
 import { getAllChannels } from "@/lib/catalog";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   if (!(await getAdminUser())) return NextResponse.json({ error: "Admin requis" }, { status: 403 });
-  return NextResponse.json({ groups: await listSavedChannelGroups() }, { headers: { "Cache-Control": "no-store" } });
+  const unique = await listUniqueChannels();
+  const groups = await Promise.all((await listSavedChannelGroups()).map(async (g) => ({ ...g, channels: await canonicalUrls(g.channels, unique) })));
+  return NextResponse.json({ groups }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(req: NextRequest) {

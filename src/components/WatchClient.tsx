@@ -29,17 +29,26 @@ export default function WatchClient({
   const osdTimerRef = useRef<NodeJS.Timeout | null>(null);
   const selectedChannelButtonRef = useRef<HTMLButtonElement | null>(null);
   const numBufferRef = useRef("");
+  // Application Android : la chaîne change sans quitter la page (le plein écran reste ouvert).
+  const [tuned, setTuned] = useState<{ id: string; url: string } | null>(null);
+  const tuneSeqRef = useRef(0);
+  const [nativeFailed, setNativeFailed] = useState(false);
 
   const go = (id: string | null) => {
     if (!id) return;
     numBufferRef.current = "";
     setShowOverlay(false);
+    if (playerMode === "vlc") {
+      void tune(id);
+      return;
+    }
     router.push(`/watch/${encodeURIComponent(id)}`);
   };
 
   const encodedId = typeof window !== "undefined" ? window.location.pathname.split("/").pop() : "";
   let currentId = encodedId ?? "";
   try { currentId = encodedId ? decodeURIComponent(encodedId) : ""; } catch {}
+  if (tuned) currentId = tuned.id;
   const currentIndex = channels.findIndex((channel) => channel.id === currentId);
 
   // L'URL de lecture est re-signée à chaque rendu serveur. On la fige pour la chaîne en cours.
@@ -48,7 +57,21 @@ export default function WatchClient({
   if (!stableUrlRef.current || stableUrlRef.current.key !== urlKey) {
     stableUrlRef.current = { key: urlKey, url };
   }
-  const playUrl = stableUrlRef.current.url;
+  const playUrl = tuned?.url ?? stableUrlRef.current.url;
+
+  async function tune(id: string) {
+    const seq = ++tuneSeqRef.current;
+    try {
+      const res = await fetch(`/api/channels/${encodeURIComponent(id)}/preview`, { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) throw new Error(String(res.status));
+      const data = await res.json();
+      if (seq !== tuneSeqRef.current) return;
+      setTuned({ id, url: data.url });
+    } catch {
+      // Repli : ouverture classique de la page de la chaîne.
+      if (seq === tuneSeqRef.current) router.push(`/watch/${encodeURIComponent(id)}`);
+    }
+  }
 
   const loadChannels = useCallback(async () => {
     try {
@@ -129,6 +152,8 @@ export default function WatchClient({
   }
 
   useEffect(() => {
+    // En mode natif, la télécommande est gérée uniquement par le lecteur plein écran.
+    if (playerMode === "vlc") return;
     function handleKeyDown(e: KeyboardEvent) {
       const action = parseTvKeyEvent(e);
 
@@ -208,19 +233,23 @@ export default function WatchClient({
       window.removeEventListener("keydown", handleKeyDown);
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [channels, showOverlay, selectedIndex, currentIndex, prevId, nextId, backHref, router, title]);
+  }, [channels, showOverlay, selectedIndex, currentIndex, prevId, nextId, backHref, router, title, playerMode]);
 
   return (
     <div className="fixed inset-0 z-50 flex h-screen w-screen overflow-hidden bg-black select-none">
       <div className="absolute inset-0 h-full w-full">
-        {playerMode === "vlc" ? (
+        {nativeFailed ? (
+          <p className="flex h-full items-center justify-center p-8 text-center text-lg text-white">
+            Le lecteur plein écran n’a pas pu démarrer. Appuyez sur Retour puis réessayez.
+          </p>
+        ) : playerMode === "vlc" ? (
           <NativeVlcPlayer
             url={playUrl}
-            channels={vlcChannels}
+            channels={kind === "live" ? vlcChannels : []}
             currentChannelId={currentId}
             onClosed={() => router.push(backHref)}
             onChannelSelected={(id) => go(id)}
-            onUnavailable={() => setPlayerMode("web")}
+            onUnavailable={() => setNativeFailed(true)}
           />
         ) : playerMode === "web" ? (
           <VideoPlayer url={playUrl} hls={kind === "live"} />
@@ -230,22 +259,22 @@ export default function WatchClient({
       </div>
 
       {/* Bouton carré en bas de l'écran activé automatiquement */}
-      <button
+      {playerMode === "web" && <button
         onClick={() => setShowOverlay((prev) => !prev)}
         className="absolute bottom-5 right-5 z-[70] flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-brand-400/60 bg-zinc-950/95 px-4 py-3 text-sm font-extrabold text-white shadow-2xl hover:bg-zinc-800 focus:outline-none focus:ring-4 focus:ring-brand-500"
         title="Liste des chaînes (Décodeur)"
       >
         📺 CHAÎNES
-      </button>
+      </button>}
 
-      {osdMsg && (
+      {playerMode === "web" && osdMsg && (
         <div className="absolute top-8 left-8 z-50 rounded-2xl border border-brand-500/50 bg-zinc-950/90 px-6 py-4 text-lg font-bold text-white shadow-2xl backdrop-blur-md">
           {osdMsg}
         </div>
       )}
 
       {/* Liste des chaînes */}
-      {showOverlay && (
+      {playerMode === "web" && showOverlay && (
         <div className="absolute inset-y-0 right-0 z-[60] flex w-[min(88vw,22rem)] flex-col border-l border-zinc-700 bg-zinc-950/98 p-4 shadow-2xl backdrop-blur-md transition-all">
           <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
             <h2 className="text-sm font-bold text-white">📺 Canaux ({channels.length})</h2>

@@ -62,7 +62,7 @@ export default function PlaylistsManager() {
   }
 
   async function runAiSort() {
-    setBusy(true); setError(null); setInfo("🤖 Mistral AI analyse et trie les chaînes françaises et africaines...");
+    setBusy(true); setError(null); setInfo("🤖 L'IA cherche les chaînes africaines et le foot en français...");
     const res = await fetch("/api/admin/ai-sort", { method: "POST" }).catch(() => null);
     const data = await res?.json().catch(() => ({}));
     setBusy(false);
@@ -70,9 +70,23 @@ export default function PlaylistsManager() {
       setInfo(null);
       setError(data?.error ?? "Échec du tri IA Mistral");
     } else {
-      setInfo(`✨ Tri IA Mistral réussi : ${data.frenchCount} chaînes françaises et ${data.africanCount} chaînes africaines triées et rangées dans les dossiers admin !`);
+      setInfo(`✨ En premier plan : ${data.africanCount} chaînes africaines et ${data.footCount} chaînes de foot en français.` + (data.aiUsed ? "" : ` Tri par règles seulement (${data.aiError}).`));
     }
     await load();
+  }
+
+  async function checkStreams() {
+    setBusy(true); setError(null); setInfo("Test des chaînes en double… Gardez cette page ouverte.");
+    let tested = 0, working = 0;
+    for (;;) {
+      const res = await fetch("/api/admin/check-streams", { method: "POST" }).catch(() => null);
+      const data = await res?.json().catch(() => ({}));
+      if (!res || !res.ok) { setInfo(null); setError(data?.error ?? "Test interrompu. Relancez : il reprendra."); break; }
+      tested += data.checked; working += data.working;
+      setInfo(`${tested} flux testés, ${working} fonctionnent, ${data.remaining} restants.`);
+      if (!data.remaining || !data.checked) break;
+    }
+    setBusy(false);
   }
 
   const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-brand-500";
@@ -83,12 +97,17 @@ export default function PlaylistsManager() {
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-sm font-bold text-brand-400">🤖 Intelligence Artificielle Mistral (Web & Natif)</h2>
-            <p className="text-xs text-zinc-400">Trie et priorise automatiquement les chaînes françaises et africaines en arrière-plan.</p>
+            <p className="text-xs text-zinc-400">Met en premier plan les chaînes africaines, puis le foot en français.</p>
           </div>
           <button disabled={busy} onClick={runAiSort} className="rounded-lg bg-brand-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-500 disabled:opacity-50 cursor-pointer">
             {busy ? "Analyse IA…" : "✨ Lancer le tri IA Mistral"}
           </button>
         </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+        <p className="text-xs text-zinc-400">Teste les versions d'une même chaîne et garde celle qui joue le mieux. Arrêtez la lecture sur vos appareils pendant le test.</p>
+        <button type="button" disabled={busy} onClick={checkStreams} className="rounded-lg border border-zinc-700 px-4 py-2 text-xs font-bold disabled:opacity-50">Tester les chaînes</button>
       </div>
 
       <form onSubmit={add} className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-4">

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/auth";
-import { databaseDiagnostic, getUserById, getClientChannelUrls, setClientChannels, getClientMaxChannels, getClientServerUrl, setClientServerUrl } from "@/lib/db";
+import { databaseDiagnostic, getUserById, getClientChannelUrls, setClientChannels, getClientMaxChannels, getClientServerUrl, setClientServerUrl, listUniqueChannels } from "@/lib/db";
 import { isKnownServer } from "@/lib/servers";
 import { getAllChannels } from "@/lib/catalog";
 import { emitRealtimeEvent } from "@/lib/realtime";
@@ -17,14 +17,14 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     }
     const u = await getUserById(clientId);
     if (!u || u.role !== "client") return NextResponse.json({ error: "Client introuvable" }, { status: 404 });
-    const all = await getAllChannels();
+    const all = await listUniqueChannels();
     const allowed = new Set(await getClientChannelUrls(u.id));
     const maxChannels = await getClientMaxChannels(u.id);
     return NextResponse.json(
       {
         maxChannels,
         serverUrl: await getClientServerUrl(u.id),
-        channels: all.map((c) => ({ id: c.id, name: c.name, logo: c.logo ?? null, group: c.group ?? null, url: c.url, address: c.address, allowed: allowed.has(c.url) })),
+        channels: all.map((c) => ({ id: c.id, name: c.name, logo: c.logo ?? null, group: c.group ?? null, url: c.url, address: c.address, allowed: (c.fallbackUrls ?? [c.url]).some((u) => allowed.has(u)) })),
       },
       { headers: { "Cache-Control": "no-store" } }
     );

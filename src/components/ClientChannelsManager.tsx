@@ -416,7 +416,7 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
       <label className="block space-y-1 pt-4 text-sm font-semibold text-zinc-300">
         <span>Adresse utilisée par ce client</span>
         <select value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} disabled={loadState === "loading" || loadState === "error"} className={input}>
-          <option value="">Automatique (VPS, Railway en secours)</option>
+          <option value="">Automatique</option>
           {SERVERS.map((s) => (
             <option key={s.url} value={s.url}>{s.label}</option>
           ))}

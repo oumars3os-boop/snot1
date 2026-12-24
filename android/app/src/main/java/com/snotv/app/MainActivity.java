@@ -105,6 +105,8 @@ public class MainActivity extends BridgeActivity {
 
     // Adresse choisie par l'administrateur pour ce client.
     void useServer(String url) {
+        // Le choix fait sur l'écran de connexion passe avant l'adresse du compte.
+        if (getSharedPreferences(SERVER_PREFS, MODE_PRIVATE).getBoolean("manual", false)) return;
         for (int i = 0; i < SERVER_URLS.length; i++) {
             if (!SERVER_URLS[i].equals(url) || i == serverIndex()) continue;
             // Après une panne, rester 10 minutes sur l'adresse de secours.
@@ -112,6 +114,23 @@ public class MainActivity extends BridgeActivity {
                 && android.os.SystemClock.elapsedRealtime() - lastServerSwitch < 600000) return;
             getSharedPreferences(SERVER_PREFS, MODE_PRIVATE).edit().putInt(SERVER_INDEX, i).apply();
             recreate();
+            return;
+        }
+    }
+
+    // Choix fait sur l'écran de connexion ; vide = automatique.
+    void chooseServer(String url) {
+        if (url == null || url.isEmpty()) {
+            getSharedPreferences(SERVER_PREFS, MODE_PRIVATE).edit().putBoolean("manual", false).apply();
+            return;
+        }
+        for (int i = 0; i < SERVER_URLS.length; i++) {
+            if (!SERVER_URLS[i].equals(url)) continue;
+            boolean change = i != serverIndex();
+            lastServerSwitch = 0;
+            getSharedPreferences(SERVER_PREFS, MODE_PRIVATE).edit()
+                .putInt(SERVER_INDEX, i).putBoolean("manual", true).apply();
+            if (change) recreate();
             return;
         }
     }
@@ -282,6 +301,19 @@ public class MainActivity extends BridgeActivity {
             } else {
                 exoPlayerManager.stop(sessionId);
             }
+        }
+    }
+
+    // Les barres Android peuvent revenir après une touche : on les masque à nouveau.
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && exoPlayerManager != null && exoPlayerManager.isShowing()) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            );
         }
     }
 

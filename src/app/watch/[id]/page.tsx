@@ -38,10 +38,9 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
   const playUrl = user.role === "client" || needsRelay(playback, proto === "https")
     ? signTarget(playback, { userId: user.id, sessionJti: user.jti })
     : playback;
+  // Plein écran uniquement : pas d'en-tête ni d'écran intermédiaire.
   return (
-    <>
-      <Header user={user} />
-      <main className="mx-auto max-w-5xl px-4 py-6">
+    <main className="min-h-screen bg-black">
         <WatchClient
           url={playUrl}
           title={resolved.title}
@@ -54,7 +53,6 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
           nextId={resolved.nextId ?? null}
           backHref={resolved.backHref}
         />
-      </main>
-    </>
+    </main>
   );
 }

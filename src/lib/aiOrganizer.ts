@@ -1,4 +1,4 @@
-import { getAllChannels } from "@/lib/catalog";
+import { listUniqueChannels } from "@/lib/db";
 
 export interface AiFolder { name: string; urls: string[]; examples: string[] }
 
@@ -11,7 +11,7 @@ export async function proposeFolders(instruction: string, address: string | null
   const key = process.env.MISTRAL_API_KEY?.trim();
   if (!key) throw new Error("Ajoutez la variable MISTRAL_API_KEY sur le serveur pour activer l'assistant.");
 
-  const channels = (await getAllChannels()).filter((c) => !address || !c.address || c.address === address);
+  const channels = (await listUniqueChannels()).filter((c) => !address || !c.address || c.address === address);
   if (!channels.length) throw new Error("Aucune chaîne à trier.");
 
   const groups = new Map<string, string[]>();

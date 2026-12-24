@@ -38,9 +38,9 @@ public class MainActivity extends BridgeActivity {
     private static final int REQUEST_HOME_ROLE = 401;
     private static final String LAUNCHER_PREFS = "snot_launcher_preferences";
     private static final String HOME_SETUP_PROMPTED = "home_setup_prompted";
-    private ExoPlayerManager exoPlayerManager;
+    private VlcPlayerManager vlcPlayer;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private boolean backPressInProgress;
+    private boolean backPressInProgress; // attente de la réponse de la page
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
     private boolean networkCallbackRegistered;
@@ -62,7 +62,7 @@ public class MainActivity extends BridgeActivity {
 
         watchServerErrors();
         configureWebViewForSession();
-        exoPlayerManager = new ExoPlayerManager(this);
+        vlcPlayer = new VlcPlayerManager(this);
         connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
         updateNetworkAvailability(isNetworkAvailable());
         registerNetworkCallback();
@@ -160,7 +160,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK
+            || event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 startBackHoldTimer();
             } else if (event.getAction() == KeyEvent.ACTION_UP) {
@@ -173,8 +174,8 @@ public class MainActivity extends BridgeActivity {
             }
             return true;
         }
-        if (exoPlayerManager != null && exoPlayerManager.isShowing()) {
-            if (exoPlayerManager.handleDpadKey(event)) {
+        if (vlcPlayer != null && vlcPlayer.isShowing()) {
+            if (vlcPlayer.handleDpadKey(event)) {
                 return true;
             }
         }
@@ -185,13 +186,13 @@ public class MainActivity extends BridgeActivity {
         if (backPressInProgress) {
             return;
         }
-        backPressInProgress = true;
-        mainHandler.postDelayed(() -> backPressInProgress = false, 1000);
-
-        if (exoPlayerManager != null && exoPlayerManager.handleBack()) {
+        if (vlcPlayer != null && vlcPlayer.handleBack()) {
             return;
         }
         if (getBridge() != null && getBridge().getWebView() != null) {
+            backPressInProgress = true;
+            // Sécurité : une page qui ne répond pas ne doit pas bloquer le bouton.
+            mainHandler.postDelayed(() -> backPressInProgress = false, 1000);
             getBridge().getWebView().evaluateJavascript(
                 "(function() { return (typeof window.__handleBackPress === 'function') ? window.__handleBackPress() : false; })();",
                 value -> {
@@ -242,11 +243,11 @@ public class MainActivity extends BridgeActivity {
         String sessionId,
         Map<String, String> headers,
         Runnable onClose,
-        ExoPlayerManager.ChannelSelectionListener onChannelSelected,
-        ExoPlayerManager.PlaybackErrorListener onPlaybackError
+        VlcPlayerManager.ChannelSelectionListener onChannelSelected,
+        VlcPlayerManager.PlaybackErrorListener onPlaybackError
     ) {
         flushCookies();
-        exoPlayerManager.play(url, sessionId, headers, () -> {
+        vlcPlayer.play(url, sessionId, headers, () -> {
             restoreSystemUi();
             onClose.run();
         }, onChannelSelected, onPlaybackError);
@@ -259,25 +260,25 @@ public class MainActivity extends BridgeActivity {
     }
 
     public void updateVlcChannels(org.json.JSONArray channels) throws org.json.JSONException {
-        if (exoPlayerManager != null) {
-            exoPlayerManager.setChannels(channels, null);
+        if (vlcPlayer != null) {
+            vlcPlayer.setChannels(channels, null);
         }
     }
 
     public void updateVlcCurrentChannel(String currentChannelId) {
-        if (exoPlayerManager != null) {
-            exoPlayerManager.setCurrentChannel(currentChannelId);
+        if (vlcPlayer != null) {
+            vlcPlayer.setCurrentChannel(currentChannelId);
         }
     }
 
     public void updateVlcPlaybackStatus(String status) {
-        if (exoPlayerManager != null) {
-            exoPlayerManager.setPlaybackStatus(status);
+        if (vlcPlayer != null) {
+            vlcPlayer.setPlaybackStatus(status);
         }
     }
 
     public boolean boostVlcPlayback() {
-        return exoPlayerManager != null && exoPlayerManager.boostPlayback();
+        return vlcPlayer != null && vlcPlayer.boostPlayback();
     }
 
     private void configureWebViewForSession() {
@@ -295,11 +296,11 @@ public class MainActivity extends BridgeActivity {
     }
 
     public void closeVlc(String sessionId) {
-        if (exoPlayerManager != null) {
+        if (vlcPlayer != null) {
             if (sessionId == null) {
-                exoPlayerManager.stop();
+                vlcPlayer.stop();
             } else {
-                exoPlayerManager.stop(sessionId);
+                vlcPlayer.stop(sessionId);
             }
         }
     }
@@ -308,7 +309,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && exoPlayerManager != null && exoPlayerManager.isShowing()) {
+        if (hasFocus && vlcPlayer != null && vlcPlayer.isShowing()) {
             getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -323,8 +324,8 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void cleanupAndExit() {
-        if (exoPlayerManager != null && exoPlayerManager.isShowing()) {
-            exoPlayerManager.stop();
+        if (vlcPlayer != null && vlcPlayer.isShowing()) {
+            vlcPlayer.stop();
         }
         // Comme application d'accueil, on ne quitte jamais l'écran d'accueil avec Retour.
         if (isDefaultHome()) {
@@ -378,8 +379,8 @@ public class MainActivity extends BridgeActivity {
 
     // Retour maintenu 30 s : l'application rend la main à l'autre launcher.
     private void releaseLauncher() {
-        if (exoPlayerManager != null && exoPlayerManager.isShowing()) {
-            exoPlayerManager.stop();
+        if (vlcPlayer != null && vlcPlayer.isShowing()) {
+            vlcPlayer.stop();
         }
         DevicePolicyManager policy = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
         if (policy != null && policy.isDeviceOwnerApp(getPackageName())) {
@@ -417,8 +418,8 @@ public class MainActivity extends BridgeActivity {
             }
             networkCallbackRegistered = false;
         }
-        if (exoPlayerManager != null) {
-            exoPlayerManager.release();
+        if (vlcPlayer != null) {
+            vlcPlayer.release();
         }
         super.onDestroy();
     }
@@ -573,10 +574,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void updateNetworkAvailability(boolean available) {
-        if (exoPlayerManager != null) {
+        if (vlcPlayer != null) {
             runOnUiThread(() -> {
-                if (exoPlayerManager != null) {
-                    exoPlayerManager.onNetworkAvailabilityChanged(available);
+                if (vlcPlayer != null) {
+                    vlcPlayer.onNetworkAvailabilityChanged(available);
                 }
             });
         }

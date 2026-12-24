@@ -23,7 +23,7 @@ export default function WatchClient({
   const [osdMsg, setOsdMsg] = useState<string | null>(null);
   // "pending" : on décide côté client.
   // "vlc"     : application Android -> lecteur VLC/ExoPlayer. "web" : navigateur / embed.
-  const [playerMode, setPlayerMode] = useState<"pending" | "vlc" | "web">("pending");
+  const [playerMode, setPlayerMode] = useState<"pending" | "vlc" | "web" | "youtube">("pending");
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const osdTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -110,7 +110,8 @@ export default function WatchClient({
       void SystemYouTube.launch({ url: playUrl }).catch(() => {
         setPlayerMode(canUseNativeVlc() ? "vlc" : "web");
       });
-      setPlayerMode("web");
+      // La vidéo est lue par l'application YouTube : aucun second lecteur ici.
+      setPlayerMode("youtube");
     } else {
       setPlayerMode(canUseNativeVlc() ? "vlc" : "web");
     }

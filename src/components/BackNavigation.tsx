@@ -10,8 +10,10 @@ export default function BackNavigation() {
   const router = useRouter();
 
   useEffect(() => {
-    const w = window as typeof window & { __handleBackPress?: () => boolean };
+    const w = window as typeof window & { __handleBackPress?: () => boolean; __closeModal?: () => void };
     w.__handleBackPress = () => {
+      // Une fenêtre agrandie est ouverte : Retour la ferme d'abord.
+      if (w.__closeModal) { w.__closeModal(); return true; }
       if (path === "/") return true; // déjà à l'accueil
       let target: string | null = null;
       if (path === "/live" || path === "/movies" || path === "/series") target = "/";

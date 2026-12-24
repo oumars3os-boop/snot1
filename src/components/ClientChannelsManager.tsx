@@ -41,6 +41,13 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
   const [modalTitle, setModalTitle] = useState("");
   const modalVideoRef = useRef<HTMLVideoElement | null>(null);
 
+  useEffect(() => {
+    if (!modalUrl) return;
+    const w = window as typeof window & { __closeModal?: () => void };
+    w.__closeModal = () => setModalUrl(null);
+    return () => { delete w.__closeModal; };
+  }, [modalUrl]);
+
   // Le lecteur agrandi utilise aussi HLS.js : un simple <video src> ne lit pas
   // les playlists M3U8 dans beaucoup de WebView Android.
   useEffect(() => {
@@ -371,6 +378,7 @@ export default function ClientChannelsManager({ clientId, clientPhone, frenchOnl
         {loadState === "empty" && <p className="col-span-full py-20 text-center text-sm text-zinc-500">Aucune chaîne active dans le catalogue. Vérifiez la synchronisation et l’état des playlists.</p>}
         {paginatedChannels.map((channel) => (
           <ChannelPreviewTile
+              paused={modalUrl !== null}
             key={`${channel.id}-${testTrigger}`}
             channel={channel}
             isSelected={selected.has(channel.url)}
@@ -474,7 +482,9 @@ function ChannelPreviewTile({
   onToggle,
   onExpand,
   onStatusChange,
+  paused,
 }: {
+  paused: boolean;
   channel: ChannelRow;
   isSelected: boolean;
   onToggle: () => void;
@@ -521,7 +531,8 @@ function ChannelPreviewTile({
   // Initialiser hls.js sur le carreau
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !ticketUrl) return;
+    // Lecteur agrandi ouvert : les miniatures s'arrêtent.
+    if (!video || !ticketUrl || paused) return;
 
     let cancelled = false;
     setStatus("loading");
@@ -600,7 +611,7 @@ function ChannelPreviewTile({
       video.removeAttribute("src");
       video.load();
     };
-  }, [ticketUrl]);
+  }, [ticketUrl, paused]);
 
   return (
     <div

@@ -6,8 +6,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
-import android.net.LocalServerSocket;
-import android.net.LocalSocket;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -24,12 +22,10 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
+import java.io.File;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -38,10 +34,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -119,18 +113,16 @@ public class VlcPlayerManager {
         }
     };
 
-    private LibVLC libVLC;
+    private final LibVLC libVLC;
     private MediaPlayer mediaPlayer;
+    private VLCVideoLayout videoLayout;
+    private Runnable playbackRetry;
+    private long resumeMs; // position d'un film, pour reprendre après une coupure
     private FrameLayout overlay;
     private FrameLayout drawer;
-    private VLCVideoLayout videoLayout;
     private ListView channelList;
     private ChannelAdapter channelAdapter;
     private TextView statusOverlay;
-    private LinearLayout bufferOverlay;
-    private TextView bufferStatusText;
-    private ProgressBar networkBufferBar;
-    private ProgressBar playbackReadyBar;
     private View webView;
     private Runnable onClose;
     private ChannelSelectionListener channelSelectionListener;
@@ -140,213 +132,58 @@ public class VlcPlayerManager {
     private Map<String, String> activeHeaders = new HashMap<>();
     private String currentChannelId;
     private int selectedChannelIndex;
+    private TextView drawerHeading;
+    private boolean drawerDismissed; // fermé volontairement avec Retour
     private String playbackStatus = "";
     private String numberBuffer = "";
     private int playbackGeneration;
     private int playbackAttempt;
-    private int playbackEventAttempt;
-    private Runnable playbackWatchdog;
-    private Runnable playbackRetryTask;
-    private boolean playbackRetryPending;
     private boolean playbackFailureReported;
     private boolean networkAvailable = true;
     private boolean hasVideoOutput;
     private boolean networkStallDetected;
-    private long lastPlaybackTimeMs = -1;
+    private long lastPlaybackPositionMs = -1;
     private long lastPlaybackProgressAt;
-    private long nextRecoveryAttemptAt;
     private Runnable numberInputCommit;
     private Runnable overlayTimeout;
     private Runnable playbackHealthCheck;
     private Runnable networkLossTimeout;
-    private int networkBufferPercent;
-
-    // --- Dual-Thread Buffer / Local Proxy Engine ---
-    private LocalServerSocket localServerSocket;
-    private Thread proxyServerThread;
-    private Thread bufferDownloadThread;
-    private final AtomicBoolean isDownloading = new AtomicBoolean(false);
-    private final ConcurrentLinkedQueue<byte[]> bufferQueue = new ConcurrentLinkedQueue<>();
-    private long bufferedBytesCount = 0;
-    private static final long MAX_BUFFER_BYTES = 10 * 1024 * 1024; // ~10MB (30-40s ahead buffer cache)
 
     public VlcPlayerManager(Context context) {
         activity = (Activity) context;
         ArrayList<String> options = new ArrayList<>();
-        options.add("--rtsp-tcp");
-        options.add("--network-caching=2000");
-        options.add("--live-caching=2000");
-        libVLC = new LibVLC(context, options);
-        createMediaPlayer(0);
-        startLocalProxyServer();
+        options.add("--network-caching=5000");
+        options.add("--http-reconnect");
+        options.add("--drop-late-frames");
+        options.add("--skip-frames");
+        libVLC = new LibVLC(context.getApplicationContext(), options);
     }
 
-    private void startLocalProxyServer() {
+    private void releaseMediaPlayer() {
+        if (mediaPlayer == null) return;
+        MediaPlayer old = mediaPlayer;
+        mediaPlayer = null;
         try {
-            localServerSocket = new LocalServerSocket("snot_stream_proxy_" + System.currentTimeMillis());
-            String localName = localServerSocket.getLocalSocketAddress().getName();
-            Log.d(TAG_NET, "Proxy local démarré sur socket: " + localName);
-            proxyServerThread = new Thread(() -> {
-                while (!Thread.currentThread().isInterrupted() && localServerSocket != null) {
-                    try {
-                        LocalSocket clientSocket = localServerSocket.accept();
-                        if (clientSocket != null) {
-                            handleProxyClient(clientSocket);
-                        }
-                    } catch (Exception e) {
-                        Log.e(TAG_NET, "Erreur accept socket proxy: " + e.getMessage());
-                        break;
-                    }
-                }
-            }, "SnotProxyServer");
-            proxyServerThread.start();
-        } catch (Exception e) {
-            Log.e(TAG_NET, "Impossible de démarrer le serveur proxy local: " + e.getMessage());
+            old.setEventListener(null);
+            old.stop();
+            old.detachViews();
+            old.release();
+        } catch (RuntimeException error) {
+            Log.w(TAG_VID, "Arrêt de VLC incomplet", error);
         }
     }
 
-    private void handleProxyClient(LocalSocket clientSocket) {
-        new Thread(() -> {
-            Log.d(TAG_VID, "Client VLC connecté au buffer local.");
-            try (OutputStream out = clientSocket.getOutputStream()) {
-                while (!Thread.currentThread().isInterrupted() && isDownloading.get()) {
-                    byte[] chunk = bufferQueue.poll();
-                    if (chunk != null) {
-                        out.write(chunk);
-                        out.flush();
-                        bufferedBytesCount = Math.max(0, bufferedBytesCount - chunk.length);
-                    } else {
-                        try {
-                            Thread.sleep(15);
-                        } catch (InterruptedException ie) {
-                            break;
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                Log.w(TAG_VID, "Client VLC déconnecté du buffer: " + e.getMessage());
-            } finally {
-                try {
-                    clientSocket.close();
-                } catch (IOException ignored) {}
-            }
-        }, "SnotProxyClientHandler").start();
-    }
-
-    private void startBufferDownloader(String urlStr, Map<String, String> headers) {
-        stopBufferDownloader();
-        isDownloading.set(true);
-        bufferQueue.clear();
-        bufferedBytesCount = 0;
-
-        bufferDownloadThread = new Thread(() -> {
-            int attempt = 0;
-            while (isDownloading.get() && !Thread.currentThread().isInterrupted()) {
-                HttpURLConnection connection = null;
-                try {
-                    attempt++;
-                    Log.d(TAG_NET, "[SnotNetwork] Connexion au flux (tentative " + attempt + "): " + urlStr);
-                    URL url = new URL(urlStr);
-                    connection = (HttpURLConnection) url.openConnection();
-                    connection.setConnectTimeout(10000); // 10s timeout propre
-                    connection.setReadTimeout(15000);    // 15s timeout de lecture
-                    connection.setInstanceFollowRedirects(true);
-                    for (Map.Entry<String, String> entry : headers.entrySet()) {
-                        connection.setRequestProperty(entry.getKey(), entry.getValue());
-                    }
-                    connection.connect();
-
-                    int responseCode = connection.getResponseCode();
-                    Log.d(TAG_NET, "[SnotNetwork] Code HTTP reçu: " + responseCode);
-
-                    if (responseCode == 401 || responseCode == 403 || responseCode == 410) {
-                        Log.e(TAG_NET, "[SnotNetwork] Lien IPTV expiré ou rejeté (HTTP " + responseCode + "). Déclenchement du fallback.");
-                        mainHandler.post(this::reportPlaybackFailure);
-                        break;
-                    }
-
-                    if (responseCode < 200 || responseCode >= 300) {
-                        throw new IOException("Erreur serveur HTTP " + responseCode);
-                    }
-
-                    attempt = 0;
-                    try (InputStream in = connection.getInputStream()) {
-                        byte[] buffer = new byte[32768];
-                        int read;
-                        while (isDownloading.get() && (read = in.read(buffer)) != -1) {
-                            byte[] chunk = new byte[read];
-                            System.arraycopy(buffer, 0, chunk, 0, read);
-                            bufferQueue.add(chunk);
-                            bufferedBytesCount += read;
-
-                            while (bufferedBytesCount > MAX_BUFFER_BYTES && isDownloading.get()) {
-                                byte[] dropped = bufferQueue.poll();
-                                if (dropped != null) {
-                                    bufferedBytesCount -= dropped.length;
-                                }
-                            }
-                            Log.d(TAG_BUF, "[SnotBuffer] Buffer en avance — paquets en attente: " + bufferQueue.size() + ", taille: " + (bufferedBytesCount / 1024) + " Ko");
-                        }
-                    }
-                } catch (Exception e) {
-                    Log.w(TAG_NET, "[SnotNetwork] Interruption réseau / timeout: " + e.getMessage() + ". Reconnexion automatique dans 2s...");
-                    try {
-                        Thread.sleep(2000);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                } finally {
-                    if (connection != null) {
-                        connection.disconnect();
-                    }
-                }
-            }
-        }, "SnotBufferDownloader");
-        bufferDownloadThread.start();
-    }
-
-    private void stopBufferDownloader() {
-        isDownloading.set(false);
-        if (bufferDownloadThread != null) {
-            bufferDownloadThread.interrupt();
-            bufferDownloadThread = null;
+    private void handlePlayerEvent(MediaPlayer source, int generation, int type) {
+        // Les événements d'un ancien lecteur sont ignorés.
+        if (source != mediaPlayer || generation != playbackGeneration
+            || overlay == null || activeSessionId == null) return;
+        if (type == MediaPlayer.Event.Playing || type == MediaPlayer.Event.Vout) {
+            hasVideoOutput = true;
+            playbackFailureReported = false;
+        } else if (type == MediaPlayer.Event.EncounteredError
+            || type == MediaPlayer.Event.EndReached) {
+            retryOrReportPlaybackFailure(generation);
         }
-        bufferQueue.clear();
-        bufferedBytesCount = 0;
-    }
-
-    private void createMediaPlayer(int generation) {
-        if (mediaPlayer != null) {
-            try {
-                mediaPlayer.release();
-            } catch (RuntimeException ignored) {
-            }
-        }
-        mediaPlayer = new MediaPlayer(libVLC);
-        playbackEventAttempt++;
-        setPlaybackEventListener(generation, playbackEventAttempt);
-    }
-
-    private void setPlaybackEventListener(int generation, int attempt) {
-        MediaPlayer eventPlayer = mediaPlayer;
-        eventPlayer.setEventListener(event -> {
-            int eventType = event.type;
-            int voutCount = eventType == MediaPlayer.Event.Vout ? event.getVoutCount() : 0;
-            long playbackTimeMs = eventType == MediaPlayer.Event.TimeChanged
-                ? event.getTimeChanged()
-                : -1;
-            int bufferPercent = eventType == MediaPlayer.Event.Buffering
-                ? Math.max(0, Math.min(100, Math.round(event.getBuffering())))
-                : -1;
-            activity.runOnUiThread(() -> {
-                if (generation == playbackGeneration
-                    && attempt == playbackEventAttempt
-                    && eventPlayer == mediaPlayer) {
-                    handlePlaybackEvent(eventType, voutCount, playbackTimeMs, bufferPercent);
-                }
-            });
-        });
     }
 
     public void play(
@@ -365,21 +202,21 @@ public class VlcPlayerManager {
         cancelPlaybackTasks();
         if (replacingPlayback) {
             playbackGeneration++;
-            closeChannelDrawer();
-            stopMediaPlayer();
-            mediaPlayer.detachViews();
+            if (statusOverlay != null) statusOverlay.setVisibility(View.GONE);
+            releaseMediaPlayer();
         } else {
             String nextPlaybackStatus = playbackStatus;
             stop(false);
             playbackStatus = nextPlaybackStatus;
         }
+
+        if (statusOverlay != null) statusOverlay.setVisibility(View.GONE);
         playbackAttempt = 0;
         playbackFailureReported = false;
         hasVideoOutput = false;
         networkStallDetected = false;
-        networkBufferPercent = 0;
-        updateBufferOverlay();
-        createMediaPlayer(playbackGeneration);
+        resumeMs = 0;
+
         onClose = closeListener;
         channelSelectionListener = selectionListener;
         playbackErrorListener = errorListener;
@@ -395,7 +232,7 @@ public class VlcPlayerManager {
             overlay.setFocusableInTouchMode(true);
             overlay.setElevation(1000f * activity.getResources().getDisplayMetrics().density);
 
-            videoLayout = new VLCVideoLayout(activity, null);
+            videoLayout = new VLCVideoLayout(activity);
             overlay.addView(videoLayout, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -415,14 +252,7 @@ public class VlcPlayerManager {
             int margin = dp(28);
             statusParams.setMargins(margin, margin, margin, margin);
             overlay.addView(statusOverlay, statusParams);
-            bufferOverlay = createBufferOverlay();
-            FrameLayout.LayoutParams bufferParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            );
-            bufferParams.setMargins(dp(24), 0, dp(24), dp(24));
-            overlay.addView(bufferOverlay, bufferParams);
+
             root.addView(overlay, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -434,214 +264,102 @@ public class VlcPlayerManager {
                 if (mainActivity.getBridge() != null && mainActivity.getBridge().getWebView() != null) {
                     webView = mainActivity.getBridge().getWebView();
                     webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-                    webView.setVisibility(View.GONE);
+                    webView.setVisibility(View.INVISIBLE);
                 }
             }
         }
 
         try {
-            mediaPlayer.attachViews(videoLayout, null, false, false);
             if (networkAvailable) {
-                startBufferDownloader(activeUrl, activeHeaders);
                 startPlaybackAttempt(playbackGeneration);
             } else {
-                updateBufferOverlay();
                 scheduleNetworkLossTimeout(playbackGeneration);
             }
         } catch (RuntimeException error) {
             stop(false);
             throw error;
         }
-        overlay.requestFocus();
+        if (drawer == null) {
+            overlay.requestFocus();
+            if (!channels.isEmpty() && !drawerDismissed) openChannelDrawer();
+        }
     }
 
     private void startPlaybackAttempt(int generation) {
-        if (generation != playbackGeneration || mediaPlayer == null || localServerSocket == null) {
-            return;
-        }
-        if (!networkAvailable) {
-            return;
-        }
-        playbackRetryPending = false;
+        if (generation != playbackGeneration || videoLayout == null || activeUrl == null) return;
+        if (!networkAvailable) return;
+
         playbackAttempt++;
         hasVideoOutput = false;
-        lastPlaybackTimeMs = -1;
+        lastPlaybackPositionMs = -1;
         lastPlaybackProgressAt = SystemClock.elapsedRealtime();
-        playbackEventAttempt++;
-        setPlaybackEventListener(generation, playbackEventAttempt);
 
-        String proxyStreamUrl = "local-socket:" + localServerSocket.getLocalSocketAddress().getName();
-        Log.d(TAG_VID, "[SnotVideo] Lancement de la lecture VLC depuis le buffer local: " + proxyStreamUrl);
+        // Un seul lecteur à la fois : l'ancien est détruit avant d'en créer un autre.
+        releaseMediaPlayer();
+        MediaPlayer player = new MediaPlayer(libVLC);
+        mediaPlayer = player;
+        player.setEventListener(event -> {
+            int type = event.type;
+            mainHandler.post(() -> handlePlayerEvent(player, generation, type));
+        });
+        player.attachViews(videoLayout, null, false, false);
 
-        Media media = new Media(libVLC, Uri.parse(proxyStreamUrl));
-        try {
-            media.addOption(":network-caching=500");
-            media.addOption(":live-caching=500");
-            mediaPlayer.setMedia(media);
-            mediaPlayer.play();
-            playbackWatchdog = () -> {
-                if (generation == playbackGeneration && overlay != null) {
-                    retryOrReportPlaybackFailure(generation);
-                }
-            };
-            mainHandler.postDelayed(playbackWatchdog, 3000);
-            schedulePlaybackHealthCheck(generation);
-        } finally {
-            media.release();
-        }
-    }
+        Media media = new Media(libVLC, Uri.parse(activeUrl));
+        media.setHWDecoderEnabled(true, false);
+        media.addOption(":network-caching=5000");
+        String userAgent = activeHeaders.get("useragent");
+        if (userAgent != null) media.addOption(":http-user-agent=" + userAgent);
+        String referer = activeHeaders.get("referer");
+        if (referer != null) media.addOption(":http-referrer=" + referer);
+        if (resumeMs > 0) media.addOption(":start-time=" + (resumeMs / 1000));
+        player.setMedia(media);
+        media.release();
+        player.play();
 
-    private void handlePlaybackEvent(
-        int eventType,
-        int voutCount,
-        long playbackTimeMs,
-        int bufferPercent
-    ) {
-        if (overlay == null || activeSessionId == null) {
-            return;
-        }
-        if (bufferPercent >= 0) {
-            networkBufferPercent = bufferPercent;
-        }
-        if (eventType == MediaPlayer.Event.Vout && voutCount > 0) {
-            hasVideoOutput = true;
-            playbackAttempt = 0;
-            playbackFailureReported = false;
-            cancelPlaybackWatchdog();
-            playbackRetryPending = false;
-            Log.d(TAG_VID, "[SnotVideo] Sortie vidéo active (Vout OK). Flux en cours de lecture.");
-        } else if (eventType == MediaPlayer.Event.TimeChanged && playbackTimeMs >= 0) {
-            if (playbackTimeMs != lastPlaybackTimeMs) {
-                lastPlaybackTimeMs = playbackTimeMs;
-                lastPlaybackProgressAt = SystemClock.elapsedRealtime();
-                playbackAttempt = 0;
-                playbackFailureReported = false;
-                if (networkStallDetected && networkAvailable) {
-                    networkStallDetected = false;
-                    cancelNetworkLossTimeout();
-                }
-            }
-        } else if (eventType == MediaPlayer.Event.EncounteredError) {
-            Log.e(TAG_VID, "[SnotVideo] Erreur de lecture rencontrée par VLC.");
-            if (hasVideoOutput) {
-                schedulePlaybackStallGrace(playbackGeneration);
-            } else {
-                retryOrReportPlaybackFailure(playbackGeneration);
-            }
-        }
-        updateBufferOverlay();
+        schedulePlaybackHealthCheck(generation);
     }
 
     private void retryOrReportPlaybackFailure(int generation) {
-        cancelPlaybackWatchdog();
         if (generation != playbackGeneration || overlay == null || activeSessionId == null
-            || !networkAvailable) {
-            return;
-        }
-        if (playbackRetryPending) {
+            || playbackRetry != null) {
             return;
         }
         if (playbackAttempt >= 3) {
             reportPlaybackFailure();
             return;
         }
-        playbackRetryPending = true;
-        long delay = playbackAttempt == 1 ? 500 : 1000;
-        playbackRetryTask = () -> {
-            playbackRetryTask = null;
-            if (generation != playbackGeneration || overlay == null || mediaPlayer == null) {
-                playbackRetryPending = false;
-                return;
-            }
-            restartPlaybackPipeline(generation);
-        };
-        mainHandler.postDelayed(playbackRetryTask, delay);
-    }
-
-    private void restartPlaybackPipeline(int generation) {
-        if (generation != playbackGeneration || overlay == null || mediaPlayer == null
-            || videoLayout == null || !networkAvailable) {
-            playbackRetryPending = false;
-            return;
-        }
-        try {
-            stopMediaPlayer();
-            mediaPlayer.detachViews();
-            createMediaPlayer(generation);
-            mediaPlayer.attachViews(videoLayout, null, false, false);
-            startBufferDownloader(activeUrl, activeHeaders);
+        playbackRetry = () -> {
+            playbackRetry = null;
             startPlaybackAttempt(generation);
-        } catch (RuntimeException error) {
-            playbackRetryPending = false;
-            reportPlaybackFailure();
-        }
-    }
-
-    public boolean boostPlayback() {
-        if (overlay == null || activeUrl == null) {
-            return false;
-        }
-        if (!networkAvailable) {
-            showTransientMessage("Réseau indisponible : reconnexion en attente.", 3000);
-            return false;
-        }
-        playbackGeneration++;
-        cancelPlaybackTasks();
-        playbackAttempt = 0;
-        playbackFailureReported = false;
-        playbackRetryPending = true;
-        int generation = playbackGeneration;
-        playbackRetryTask = () -> {
-            playbackRetryTask = null;
-            restartPlaybackPipeline(generation);
         };
-        mainHandler.postDelayed(playbackRetryTask, 150);
-        showTransientMessage("Nettoyage du lecteur et relance du flux…", 2500);
-        return true;
+        mainHandler.postDelayed(playbackRetry, 1000);
     }
 
     private void schedulePlaybackHealthCheck(int generation) {
         cancelPlaybackHealthCheck();
         playbackHealthCheck = () -> {
             playbackHealthCheck = null;
-            if (generation != playbackGeneration || overlay == null || activeSessionId == null
-                || !networkAvailable || mediaPlayer == null) {
+            if (generation != playbackGeneration || overlay == null || activeSessionId == null || mediaPlayer == null) {
                 return;
             }
             long now = SystemClock.elapsedRealtime();
-            if (playbackFailureReported) {
-                if (now >= nextRecoveryAttemptAt) {
-                    playbackAttempt = 0;
-                    playbackRetryPending = true;
-                    playbackRetryTask = () -> {
-                        playbackRetryTask = null;
-                        restartPlaybackPipeline(generation);
-                    };
-                    mainHandler.postDelayed(playbackRetryTask, 350);
-                    nextRecoveryAttemptAt = now + 30000;
-                }
-            } else if (hasVideoOutput) {
-                long currentTimeMs = mediaPlayer.getTime();
-                if (currentTimeMs >= 0 && currentTimeMs != lastPlaybackTimeMs) {
-                    lastPlaybackTimeMs = currentTimeMs;
-                    lastPlaybackProgressAt = now;
-                    playbackAttempt = 0;
-                    playbackFailureReported = false;
-                } else if (now - lastPlaybackProgressAt >= 8000) {
-                    schedulePlaybackStallGrace(generation);
-                }
-                if (now - lastPlaybackProgressAt < 16000) {
-                    playbackAttempt = 0;
-                    playbackFailureReported = false;
-                }
-            } else if (!mediaPlayer.isPlaying()) {
+            long currentPos = mediaPlayer.getTime();
+            if (currentPos > 0 && currentPos != lastPlaybackPositionMs) {
+                if (mediaPlayer.getLength() > 0) resumeMs = currentPos;
+                lastPlaybackPositionMs = currentPos;
+                lastPlaybackProgressAt = now;
+                playbackAttempt = 0;
+                playbackFailureReported = false;
+            } else if (now - lastPlaybackProgressAt >= 12000 && networkAvailable) {
+                lastPlaybackProgressAt = now; // laisser le temps à la nouvelle tentative
+                // Grâce au réservoir, on tolère jusqu'à 15-30s sans connexion avant d'alerter
                 retryOrReportPlaybackFailure(generation);
             }
             if (overlay != null && generation == playbackGeneration) {
                 schedulePlaybackHealthCheck(generation);
             }
         };
-        mainHandler.postDelayed(playbackHealthCheck, 8000);
+        mainHandler.postDelayed(playbackHealthCheck, 2000);
     }
 
     private void cancelPlaybackHealthCheck() {
@@ -651,27 +369,17 @@ public class VlcPlayerManager {
         }
     }
 
-    private void schedulePlaybackStallGrace(int generation) {
-        if (networkStallDetected || !networkAvailable) {
-            return;
-        }
-        networkStallDetected = true;
-        updateBufferOverlay();
-        scheduleNetworkLossTimeout(generation);
-    }
-
     private void scheduleNetworkLossTimeout(int generation) {
         cancelNetworkLossTimeout();
         networkLossTimeout = () -> {
             networkLossTimeout = null;
-            if (generation != playbackGeneration || overlay == null || activeSessionId == null) {
-                return;
-            }
+            if (generation != playbackGeneration || overlay == null || activeSessionId == null) return;
+            // Avec le réservoir, on maintient la lecture jusqu'à 60 secondes en cas de coupure de connexion
             if (!hasVideoOutput || networkStallDetected) {
                 reportPlaybackFailure();
             }
         };
-        mainHandler.postDelayed(networkLossTimeout, 30000);
+        mainHandler.postDelayed(networkLossTimeout, 60000); // 60 secondes de tolérance grâce au réservoir
     }
 
     private void cancelNetworkLossTimeout() {
@@ -686,66 +394,42 @@ public class VlcPlayerManager {
         if (overlay != null && activeSessionId != null) {
             activity.runOnUiThread(() -> {
                 if (available) {
-                    showTransientMessage("Réseau rétabli — reprise du flux", 2500);
-                    if (playbackFailureReported || networkStallDetected) {
-                        playbackGeneration++;
-                        cancelPlaybackTasks();
-                        int generation = playbackGeneration;
-                        restartPlaybackPipeline(generation);
-                    } else if (mediaPlayer != null && !mediaPlayer.isPlaying()) {
-                        mediaPlayer.play();
+                    Log.d(TAG_NET, "[SnotNetwork] Réseau rétabli — remplissage du réservoir relancé.");
+                    if (playbackFailureReported) {
+                        boostPlayback();
+                    } else if (mediaPlayer == null || !mediaPlayer.isPlaying()) {
+                        boostPlayback();
                     }
                 } else {
-                    showTransientMessage("Réseau coupé — mise en attente...", 3000);
-                    updateBufferOverlay();
+                    Log.w(TAG_NET, "[SnotNetwork] Réseau coupé — lecture maintenue depuis le réservoir (jusqu'à 1 minute)...");
                     scheduleNetworkLossTimeout(playbackGeneration);
                 }
             });
         }
     }
 
-    private void stopMediaPlayer() {
-        stopBufferDownloader();
-        if (mediaPlayer != null) {
-            try {
-                mediaPlayer.stop();
-                mediaPlayer.setMedia(null);
-            } catch (RuntimeException ignored) {
-            }
-        }
-    }
-
     private void cancelPlaybackTasks() {
-        cancelPlaybackWatchdog();
         cancelPlaybackHealthCheck();
         cancelNetworkLossTimeout();
-        if (playbackRetryTask != null) {
-            mainHandler.removeCallbacks(playbackRetryTask);
-            playbackRetryTask = null;
+        if (playbackRetry != null) {
+            mainHandler.removeCallbacks(playbackRetry);
+            playbackRetry = null;
         }
     }
 
-    private void cancelPlaybackWatchdog() {
-        if (playbackWatchdog != null) {
-            mainHandler.removeCallbacks(playbackWatchdog);
-            playbackWatchdog = null;
-        }
-    }
-
+    // Ne ferme jamais le plein écran : on affiche l'erreur et la liste reste utilisable.
     private void reportPlaybackFailure() {
-        if (playbackFailureReported || activeSessionId == null) {
-            return;
-        }
+        if (playbackFailureReported || activeSessionId == null || statusOverlay == null) return;
         playbackFailureReported = true;
-        stopBufferDownloader();
-        String sessionId = activeSessionId;
-        PlaybackErrorListener listener = playbackErrorListener;
-        activity.runOnUiThread(() -> {
-            stop(false);
-            if (listener != null) {
-                listener.onPlaybackError(sessionId, "Échec de lecture ou lien IPTV expiré.");
-            }
-        });
+        if (overlayTimeout != null) mainHandler.removeCallbacks(overlayTimeout);
+        String reason = !networkAvailable ? "réseau coupé" : "le flux ne répond pas";
+        statusOverlay.setText("Chaîne indisponible (" + reason + "). Choisissez-en une autre.");
+        statusOverlay.setVisibility(View.VISIBLE);
+        statusOverlay.bringToFront();
+        // Le site cherche alors une autre version de la chaîne.
+        if (playbackErrorListener != null) playbackErrorListener.onPlaybackError(activeSessionId, reason);
+        drawerDismissed = false;
+        if (!channels.isEmpty()) openChannelDrawer();
     }
 
     public void stop() {
@@ -754,35 +438,31 @@ public class VlcPlayerManager {
 
     public void stop(boolean notifyClose) {
         cancelPlaybackTasks();
-        stopBufferDownloader();
         playbackGeneration++;
         activeSessionId = null;
         activeUrl = null;
+        if (notifyClose) drawerDismissed = false;
         hasVideoOutput = false;
         networkStallDetected = false;
-        networkBufferPercent = 0;
-        if (mediaPlayer != null) {
-            try {
-                mediaPlayer.stop();
-                mediaPlayer.setMedia(null);
-                mediaPlayer.detachViews();
-            } catch (RuntimeException ignored) {
-            }
-        }
+
+        releaseMediaPlayer();
+
+        closeChannelDrawer();
         if (overlay != null) {
             FrameLayout root = activity.findViewById(android.R.id.content);
             root.removeView(overlay);
             overlay = null;
             videoLayout = null;
             statusOverlay = null;
-            bufferOverlay = null;
         }
+
         if (webView != null) {
             webView.setVisibility(View.VISIBLE);
             webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             webView.requestFocus();
             webView = null;
         }
+
         if (notifyClose && onClose != null) {
             Runnable r = onClose;
             onClose = null;
@@ -796,13 +476,13 @@ public class VlcPlayerManager {
         }
     }
 
-    // --- Channel Drawer & Zapping methods ---
     public boolean isShowing() {
         return overlay != null;
     }
 
     public boolean handleBack() {
         if (drawer != null) {
+            drawerDismissed = true;
             closeChannelDrawer();
             return true;
         }
@@ -826,11 +506,25 @@ public class VlcPlayerManager {
                 ));
             }
         } catch (JSONException ignored) {}
-        channelSelectionListener = selectionListener;
+        // updateVlcChannels passe null : garder l'écouteur posé par play().
+        if (selectionListener != null) channelSelectionListener = selectionListener;
+        updateSelectedIndex();
+        if (channels.isEmpty()) {
+            closeChannelDrawer();
+        } else if (drawer != null) {
+            drawerHeading.setText("Sélection des chaînes (" + channels.size() + ")");
+            channelList.setFocusable(true);
+            channelAdapter.notifyDataSetChanged();
+            positionSelectedChannel();
+        } else if (overlay != null && !drawerDismissed) {
+            openChannelDrawer();
+        }
     }
 
     public void setCurrentChannel(String channelId) {
         currentChannelId = channelId;
+        updateSelectedIndex();
+        updateVisibleStatus();
     }
 
     public void setPlaybackStatus(String status) {
@@ -842,9 +536,7 @@ public class VlcPlayerManager {
     }
 
     private void showTransientMessage(String message, long durationMs) {
-        if (statusOverlay == null) {
-            return;
-        }
+        if (statusOverlay == null) return;
         statusOverlay.setText(message);
         statusOverlay.setVisibility(View.VISIBLE);
         statusOverlay.bringToFront();
@@ -863,12 +555,6 @@ public class VlcPlayerManager {
         return Math.round(v * activity.getResources().getDisplayMetrics().density);
     }
 
-    private String sanitizeHeaderValue(String val) {
-        if (val == null) return "";
-        return val.replace("\r", "").replace("\n", "").trim();
-    }
-
-    // --- Channel Drawer Implementation ---
     public boolean handleDpadKey(KeyEvent event) {
         int keyCode = event.getKeyCode();
         int action = event.getAction();
@@ -895,18 +581,29 @@ public class VlcPlayerManager {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 return false;
             }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                 consumedDpadKeys.add(keyCode);
-                int pos = channelList != null ? channelList.getSelectedItemPosition() : selectedChannelIndex;
+                zapChannel(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
+                return true;
+            }
+            if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
+                && channelList != null) {
+                consumedDpadKeys.add(keyCode);
+                android.view.View focused = activity.getCurrentFocus();
+                int pos = channelList.getSelectedItemPosition();
                 if (pos == ListView.INVALID_POSITION) pos = selectedChannelIndex;
+                boolean onButton = focused instanceof android.widget.Button;
+                drawerDismissed = true;
+                if (onButton) focused.performClick();
                 closeChannelDrawer();
-                selectChannel(pos);
+                if (!onButton) selectChannel(pos);
                 return true;
             }
             return false;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             consumedDpadKeys.add(keyCode);
+            drawerDismissed = false;
             openChannelDrawer();
             return true;
         }
@@ -919,15 +616,10 @@ public class VlcPlayerManager {
             || keyCode == KeyEvent.KEYCODE_ENTER
             || keyCode == KeyEvent.KEYCODE_INFO
             || keyCode == KeyEvent.KEYCODE_GUIDE) {
-            consumedDpadKeys.add(keyCode);
-            showPlaybackStatus();
-            return true;
+            // Désactivé en plein écran : aucun message ou action imposée à l'utilisateur sur OK
+            return false;
         }
         return false;
-    }
-
-    public MediaPlayer getMediaPlayer() {
-        return mediaPlayer;
     }
 
     private void appendChannelDigit(String digit) {
@@ -969,22 +661,20 @@ public class VlcPlayerManager {
         return null;
     }
 
-    private void showPlaybackStatus() {
-        if (channels.isEmpty()) return;
-        updateSelectedIndex();
-        Channel current = null;
-        for (Channel c : channels) {
-            if (c.id.equals(currentChannelId)) {
-                current = c;
-                break;
-            }
-        }
-        String info = (current != null ? current.name : "Canal #" + (selectedChannelIndex + 1)) + (playbackStatus.isEmpty() ? "" : " — " + playbackStatus);
-        showTransientMessage(info, 3500);
+    public boolean boostPlayback() {
+        if (overlay == null || activeUrl == null) return false;
+        // Même génération : sinon les événements du lecteur seraient ignorés.
+        cancelPlaybackTasks();
+        playbackAttempt = 0;
+        playbackFailureReported = false;
+        if (statusOverlay != null) statusOverlay.setVisibility(View.GONE);
+        startPlaybackAttempt(playbackGeneration);
+        return true;
     }
 
     // La liste se ferme seule 3 secondes après le dernier appui.
     private final Runnable drawerTimeout = () -> {
+        drawerDismissed = true;
         closeChannelDrawer();
     };
 
@@ -994,9 +684,8 @@ public class VlcPlayerManager {
     }
 
     private void openChannelDrawer() {
-        if (overlay == null || drawer != null) {
-            return;
-        }
+        if (overlay == null || drawer != null) return;
+        updateSelectedIndex();
         drawer = new FrameLayout(activity);
         drawer.setBackgroundColor(0xD9000000);
         drawer.setElevation(1100f * activity.getResources().getDisplayMetrics().density);
@@ -1006,7 +695,8 @@ public class VlcPlayerManager {
         content.setPadding(dp(16), dp(16), dp(16), dp(16));
 
         TextView heading = new TextView(activity);
-        heading.setText("Sélection des chaînes");
+        drawerHeading = heading;
+        heading.setText("Sélection des chaînes (" + channels.size() + ")");
         heading.setTextColor(Color.WHITE);
         heading.setTextSize(18f);
         heading.setPadding(dp(8), dp(4), dp(8), dp(12));
@@ -1015,28 +705,28 @@ public class VlcPlayerManager {
             ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
+        Button previousButton = new Button(activity);
+        previousButton.setText("▲ Chaîne précédente");
+        previousButton.setOnClickListener(view -> zapChannel(-1));
+        content.addView(previousButton);
+
         channelList = new ListView(activity);
         channelList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
-        channelList.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        channelList.setSelector(new ColorDrawable(0xFF8A7FFF)); // curseur visible
         channelList.setFocusable(true);
         channelList.setFocusableInTouchMode(true);
         channelAdapter = new ChannelAdapter();
         channelList.setAdapter(channelAdapter);
         channelList.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override
-            public void onItemSelected(
-                android.widget.AdapterView<?> parent,
-                View view,
-                int position,
-                long id
-            ) {
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 selectedChannelIndex = position;
             }
-
             @Override
             public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
         channelList.setOnItemClickListener((parent, view, position, id) -> {
+            drawerDismissed = true;
             closeChannelDrawer();
             selectChannel(position);
         });
@@ -1045,6 +735,11 @@ public class VlcPlayerManager {
             0,
             1f
         ));
+
+        Button nextButton = new Button(activity);
+        nextButton.setText("▼ Chaîne suivante");
+        nextButton.setOnClickListener(view -> zapChannel(1));
+        content.addView(nextButton);
 
         Button boostButton = new Button(activity);
         boostButton.setText("Optimiser le lecteur");
@@ -1056,7 +751,7 @@ public class VlcPlayerManager {
         ));
 
         TextView hint = new TextView(activity);
-        hint.setText("↑ ↓ Parcourir   OK Choisir   Retour Fermer");
+        hint.setText("↑ ↓ Parcourir   OK Choisir   Retour Masquer");
         hint.setTextColor(0xFFB8B8C2);
         hint.setTextSize(11f);
         hint.setPadding(dp(8), dp(12), dp(8), dp(4));
@@ -1076,9 +771,7 @@ public class VlcPlayerManager {
             Gravity.END
         );
         drawerParams.setMargins(horizontalMargin, dp(16), horizontalMargin, dp(16));
-        overlay.addView(drawer, new FrameLayout.LayoutParams(
-            drawerParams
-        ));
+        overlay.addView(drawer, new FrameLayout.LayoutParams(drawerParams));
         drawer.bringToFront();
         scheduleDrawerClose();
         channelList.setOnTouchListener((view, event) -> {
@@ -1096,13 +789,9 @@ public class VlcPlayerManager {
     }
 
     private void positionSelectedChannel() {
-        if (channelList == null || channels.isEmpty()) {
-            return;
-        }
+        if (channelList == null || channels.isEmpty()) return;
         channelList.post(() -> {
-            if (channelList == null || channels.isEmpty()) {
-                return;
-            }
+            if (channelList == null || channels.isEmpty()) return;
             int topMargin = Math.max(dp(16), (channelList.getHeight() - dp(64)) / 2);
             channelList.setSelectionFromTop(selectedChannelIndex, topMargin);
             if (!channelList.hasFocus()) {
@@ -1113,11 +802,10 @@ public class VlcPlayerManager {
 
     private void closeChannelDrawer() {
         mainHandler.removeCallbacks(drawerTimeout);
-        if (drawer == null) {
-            return;
-        }
+        if (drawer == null) return;
         overlay.removeView(drawer);
         drawer = null;
+        drawerHeading = null;
         if (channelList != null) {
             channelList.setAdapter(null);
             channelList = null;
@@ -1128,23 +816,19 @@ public class VlcPlayerManager {
     }
 
     private void selectChannel(int position) {
-        if (position < 0 || position >= channels.size()) {
-            return;
-        }
+        if (position < 0 || position >= channels.size()) return;
         Channel channel = channels.get(position);
         currentChannelId = channel.id;
         selectedChannelIndex = position;
         updateVisibleStatus();
-        closeChannelDrawer();
+        if (channelList != null) channelList.setSelection(position);
         if (channelSelectionListener != null) {
             channelSelectionListener.onChannelSelected(channel.id);
         }
     }
 
     private void zapChannel(int delta) {
-        if (channels.isEmpty()) {
-            return;
-        }
+        if (channels.isEmpty()) return;
         updateSelectedIndex();
         int next = (selectedChannelIndex + delta + channels.size()) % channels.size();
         selectChannel(next);
@@ -1165,93 +849,13 @@ public class VlcPlayerManager {
         }
     }
 
-    private LinearLayout createBufferOverlay() {
-        LinearLayout container = new LinearLayout(activity);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(dp(14), dp(10), dp(14), dp(10));
-        container.setBackgroundColor(0xCC111111);
-        container.setVisibility(View.GONE);
-
-        bufferStatusText = new TextView(activity);
-        bufferStatusText.setTextColor(Color.WHITE);
-        bufferStatusText.setTextSize(12f);
-        container.addView(bufferStatusText, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-
-        TextView networkLabel = new TextView(activity);
-        networkLabel.setText("Analyse / préchargement du flux");
-        networkLabel.setTextColor(0xFFE0E0E0);
-        networkLabel.setTextSize(10f);
-        container.addView(networkLabel);
-        networkBufferBar = createProgressBar();
-        container.addView(networkBufferBar, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(6)
-        ));
-
-        TextView playbackLabel = new TextView(activity);
-        playbackLabel.setText("Sortie vidéo");
-        playbackLabel.setTextColor(0xFFE0E0E0);
-        playbackLabel.setTextSize(10f);
-        playbackLabel.setPadding(0, dp(5), 0, 0);
-        container.addView(playbackLabel);
-        playbackReadyBar = createProgressBar();
-        container.addView(playbackReadyBar, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(6)
-        ));
-        return container;
-    }
-
-    private ProgressBar createProgressBar() {
-        ProgressBar progress = new ProgressBar(
-            activity,
-            null,
-            android.R.attr.progressBarStyleHorizontal
-        );
-        progress.setMax(100);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF49D17D));
-        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF44444A));
-        return progress;
-    }
-
-    private void updateBufferOverlay() {
-        if (bufferOverlay == null || networkBufferBar == null || playbackReadyBar == null) {
-            return;
-        }
-        networkBufferBar.setProgress(networkAvailable ? networkBufferPercent : 0);
-        playbackReadyBar.setProgress(hasVideoOutput ? 100 : 0);
-        if (!networkAvailable) {
-            bufferStatusText.setText("Réseau coupé — maintien du buffer pendant 30 secondes");
-            bufferOverlay.setVisibility(View.VISIBLE);
-        } else if (networkStallDetected) {
-            bufferStatusText.setText("Flux interrompu — attente de reprise pendant 30 secondes");
-            bufferOverlay.setVisibility(View.VISIBLE);
-        } else if (!hasVideoOutput || networkBufferPercent < 100) {
-            bufferStatusText.setText("Analyse du flux et préchargement…");
-            bufferOverlay.setVisibility(View.VISIBLE);
-        } else {
-            bufferOverlay.setVisibility(View.GONE);
-        }
-    }
-
     private class ChannelAdapter extends BaseAdapter {
         @Override
-        public int getCount() {
-            return channels.size();
-        }
-
+        public int getCount() { return channels.size(); }
         @Override
-        public Channel getItem(int position) {
-            return channels.get(position);
-        }
-
+        public Channel getItem(int position) { return channels.get(position); }
         @Override
-        public long getItemId(int position) {
-            return position;
-        }
+        public long getItemId(int position) { return position; }
 
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
@@ -1314,7 +918,7 @@ public class VlcPlayerManager {
             holder.group.setText(ch.group != null ? ch.group : "");
             holder.placeholder.setText(ch.name.substring(0, Math.min(2, ch.name.length())).toUpperCase());
 
-            boolean isSelected = position == selectedChannelIndex || ch.id.equals(currentChannelId);
+            boolean isSelected = ch.id.equals(currentChannelId);
             row.setBackgroundColor(isSelected ? 0xFF5B4FE9 : 0x00000000);
 
             String logoUrl = ch.logo;
@@ -1331,9 +935,7 @@ public class VlcPlayerManager {
                     holder.placeholder.setVisibility(View.VISIBLE);
                     logoExecutor.execute(() -> {
                         Bitmap bitmap = downloadLogo(logoUrl);
-                        if (bitmap == null) {
-                            return;
-                        }
+                        if (bitmap == null) return;
                         logoCache.put(logoUrl, bitmap);
                         mainHandler.post(() -> {
                             if (logoUrl.equals(holder.logo.getTag())) {
@@ -1358,17 +960,13 @@ public class VlcPlayerManager {
         try {
             URL url = new URL(logoUrl);
             String protocol = url.getProtocol();
-            if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
-                return null;
-            }
+            if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) return null;
             connection = (HttpURLConnection) url.openConnection();
             connection.setConnectTimeout(2500);
             connection.setReadTimeout(2500);
             connection.setInstanceFollowRedirects(true);
             connection.connect();
-            if (connection.getResponseCode() < 200 || connection.getResponseCode() >= 300) {
-                return null;
-            }
+            if (connection.getResponseCode() < 200 || connection.getResponseCode() >= 300) return null;
             try (InputStream input = connection.getInputStream();
                  ByteArrayOutputStream output = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[8192];
@@ -1376,9 +974,7 @@ public class VlcPlayerManager {
                 int count;
                 while ((count = input.read(buffer)) != -1) {
                     total += count;
-                    if (total > 2 * 1024 * 1024) {
-                        return null;
-                    }
+                    if (total > 2 * 1024 * 1024) return null;
                     output.write(buffer, 0, count);
                 }
                 byte[] bytes = output.toByteArray();
@@ -1386,9 +982,7 @@ public class VlcPlayerManager {
                 bounds.inJustDecodeBounds = true;
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
                 int sample = 1;
-                while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) {
-                    sample *= 2;
-                }
+                while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) sample *= 2;
                 BitmapFactory.Options options = new BitmapFactory.Options();
                 options.inSampleSize = sample;
                 return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
@@ -1396,29 +990,13 @@ public class VlcPlayerManager {
         } catch (Exception ignored) {
             return null;
         } finally {
-            if (connection != null) {
-                connection.disconnect();
-            }
+            if (connection != null) connection.disconnect();
         }
     }
 
     public void release() {
         stop(false);
-        stopBufferDownloader();
-        if (localServerSocket != null) {
-            try {
-                localServerSocket.close();
-            } catch (IOException ignored) {}
-            localServerSocket = null;
-        }
         logoExecutor.shutdownNow();
-        if (mediaPlayer != null) {
-            mediaPlayer.release();
-            mediaPlayer = null;
-        }
-        if (libVLC != null) {
-            libVLC.release();
-            libVLC = null;
-        }
+        libVLC.release();
     }
 }

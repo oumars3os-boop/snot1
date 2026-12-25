@@ -5,6 +5,7 @@ import { isVodEnabledForClient } from "@/lib/db";
 import { episodeWatchId, getSeriesPage } from "@/lib/catalog";
 import { imgSrc } from "@/lib/stream";
 import Header from "@/components/Header";
+import BackLink from "@/components/BackLink";
 import SmartImg from "@/components/SmartImg";
 import ErrorBox from "@/components/ErrorBox";
 
@@ -27,7 +28,7 @@ export default async function SeriesDetailPage({ params }: { params: Promise<{ i
     <>
       <Header user={user} />
       <main className="mx-auto max-w-4xl px-4 py-6">
-        <Link href="/series" className="mb-4 inline-block text-sm text-zinc-400 hover:text-zinc-100">← Séries</Link>
+        <BackLink href="/series">← Séries</BackLink>
         <div className="mb-6 flex gap-4">
           <div className="flex aspect-[2/3] w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-900 sm:w-36">
             <SmartImg src={imgSrc(s.logo)} fallback={s.title} className="h-full w-full object-cover" />

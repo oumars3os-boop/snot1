@@ -28,18 +28,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
     }
   }, []);
 
-  // Gestion de la télécommande TV (D-Pad : Retour pour quitter)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" || e.key === "Backspace" || e.keyCode === 8 || e.keyCode === 27) {
-        e.preventDefault();
-        handleBack();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleBack]);
-
   // Initialisation ultra-rapide avec Hls.js pur (sans Video.js)
   useEffect(() => {
     if (isYouTube) {

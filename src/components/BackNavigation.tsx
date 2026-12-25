@@ -2,14 +2,16 @@
 
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { goBack, trackPath } from "@/lib/navBack";
 
 // Bouton Retour de l'application Android : MainActivity appelle window.__handleBackPress().
-// Le retour remonte vers l'accueil (chaînes, films, séries, YouTube) au lieu de suivre l'historique.
+// Le retour revient à l'écran précédent (voir navBack), sinon à l'écran parent.
 export default function BackNavigation() {
   const path = usePathname();
   const router = useRouter();
 
   useEffect(() => {
+    trackPath(path);
     const w = window as typeof window & { __handleBackPress?: () => boolean; __closeModal?: () => void };
     w.__handleBackPress = () => {
       // Une fenêtre agrandie est ouverte : Retour la ferme d'abord.
@@ -25,7 +27,7 @@ export default function BackNavigation() {
         target = kind === "movie" ? "/movies" : kind === "ep" ? `/series/${encodeURIComponent(`series::${playlist}::${serie}`)}` : "/";
       }
       if (!target) return false; // connexion, administration : comportement habituel
-      router.replace(target);
+      goBack(router, target);
       return true;
     };
     return () => { delete w.__handleBackPress; };

@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Capacitor } from "@capacitor/core";
 import VideoPlayer from "./VideoPlayer";
+import VodPlayer from "./VodPlayer";
+import { goBack } from "@/lib/navBack";
 import NativeVlcPlayer, { canUseNativeVlc, type VlcChannel } from "./NativeVlcPlayer";
 import type { ChannelLite } from "@/lib/catalog";
 import SmartImg from "./SmartImg";
@@ -36,6 +38,14 @@ export default function WatchClient({
   const [tuned, setTuned] = useState<{ id: string; url: string } | null>(null);
   const tuneSeqRef = useRef(0);
   const [nativeFailed, setNativeFailed] = useState(false);
+  // Film ou épisode : VLC seulement à la demande (format non lu par le lecteur intégré).
+  const [vodNativeUrl, setVodNativeUrl] = useState<string | null>(null);
+  const [vodId] = useState(() => {
+    if (typeof window === "undefined") return "";
+    try { return decodeURIComponent(window.location.pathname.split("/").pop() ?? ""); } catch { return ""; }
+  });
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   const go = (id: string | null) => {
     if (!id) return;
@@ -188,12 +198,9 @@ export default function WatchClient({
 
   useEffect(() => {
     // En mode natif, la télécommande est gérée uniquement par le lecteur plein écran.
-    if (playerMode === "vlc") return;
+    if (playerMode === "vlc" || kind !== "live") return; // films et séries : VodPlayer gère les touches
     function handleKeyDown(e: KeyboardEvent) {
       const action = parseTvKeyEvent(e);
-      // Film ou épisode : seul « Retour » est géré ici, le reste va au lecteur vidéo.
-      if (kind !== "live" && action !== "BACK") return;
-
       if (action.startsWith("NUM_")) {
         const digit = action.replace("NUM_", "");
         const next = `${numBufferRef.current}${digit}`.slice(0, 6);
@@ -209,7 +216,7 @@ export default function WatchClient({
         if (showOverlay) {
           setShowOverlay(false);
         } else {
-          router.replace(backHref);
+          goBack(router, backHref);
         }
         return;
       }
@@ -272,6 +279,32 @@ export default function WatchClient({
     };
   }, [channels, showOverlay, selectedIndex, currentIndex, prevId, nextId, backHref, router, title, playerMode, kind]);
 
+  if (kind !== "live") {
+    return (
+      <div className="fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-black select-none">
+        {!mounted ? null : vodNativeUrl ? (
+          <NativeVlcPlayer
+            url={vodNativeUrl}
+            channels={[]}
+            currentChannelId=""
+            onClosed={() => setVodNativeUrl(null)}
+            onChannelSelected={() => {}}
+            onUnavailable={() => setVodNativeUrl(null)}
+            onStalled={() => {}}
+          />
+        ) : (
+          <VodPlayer
+            id={vodId}
+            url={stableUrlRef.current.url}
+            title={title}
+            onBack={() => goBack(router, backHref)}
+            onNative={canUseNativeVlc() ? setVodNativeUrl : undefined}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex h-screen w-screen overflow-hidden bg-black select-none">
       <div className="absolute inset-0 h-full w-full">
@@ -284,7 +317,7 @@ export default function WatchClient({
             url={playUrl}
             channels={kind === "live" ? vlcChannels : []}
             currentChannelId={currentId}
-            onClosed={() => router.replace(backHref)}
+            onClosed={() => goBack(router, backHref)}
             onChannelSelected={(id) => go(id)}
             onUnavailable={() => setNativeFailed(true)}
             onStalled={() => void recover()}

@@ -1,35 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import videojs from "video.js";
-import "video.js/dist/video-js.css";
 import { isYouTubeUrl, getYouTubeEmbedUrl } from "@/lib/systemYouTube";
 
 export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled }: { url: string; poster?: string; hls?: boolean; onStalled?: () => void }) {
-  const stalledRef = useRef(onStalled);
-  stalledRef.current = onStalled;
-  const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearStall = useCallback(() => {
-    if (stallTimer.current) clearTimeout(stallTimer.current);
-    stallTimer.current = null;
-  }, []);
-
-  const armStall = useCallback(() => {
-    if (stallTimer.current) return;
-    stallTimer.current = setTimeout(() => {
-      stallTimer.current = null;
-      stalledRef.current?.();
-    }, 10000);
-  }, []);
-
-  useEffect(() => {
-    clearStall();
-    armStall();
-    return clearStall;
-  }, [url, armStall, clearStall]);
-
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const playerRef = useRef<any>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [timeText, setTimeText] = useState<string>("00:00 / Direct Temps Réel");
@@ -57,146 +32,137 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleBack]);
 
-  // Initialisation unique de Video.js
+  // Initialisation ultra-rapide avec Hls.js pur (sans Video.js)
   useEffect(() => {
-    if (isYouTube || !containerRef.current) return;
-
-    let videoElement = containerRef.current.querySelector("video");
-    if (!videoElement) {
-      videoElement = document.createElement("video");
-      videoElement.className = "video-js vjs-big-play-centered w-full h-full object-contain";
-      videoElement.setAttribute("playsinline", "true");
-      videoElement.setAttribute("webkit-playsinline", "true");
-      containerRef.current.appendChild(videoElement);
-    }
-
-    const lowerUrl = url ? url.toLowerCase() : "";
-    const isM3u8 = isHls || lowerUrl.includes(".m3u8");
-    const isMp4 = lowerUrl.includes(".mp4");
-    const mimeType = isM3u8
-      ? "application/x-mpegURL"
-      : isMp4
-      ? "video/mp4"
-      : "application/x-mpegURL";
-
-    if (!playerRef.current) {
-      const playerOptions: any = {
-        autoplay: true,
-        controls: true,
-        responsive: true,
-        fluid: false,
-        preload: "auto",
-        liveui: true,
-        liveTracker: {
-          trackingThreshold: 0,
-          liveTolerance: 15,
-        },
-        poster: poster,
-        sources: [
-          {
-            src: url,
-            type: mimeType,
-          },
-        ],
-        html5: {
-          vhs: {
-            overrideNative: true,
-            enableLowInitialPlaylist: true,
-            smoothQualityChange: true,
-            maxBufferLength: 60,
-            maxMaxBufferLength: 120,
-            bandwidth: 5000000,
-          },
-          nativeAudioTracks: false,
-          nativeVideoTracks: false,
-        },
-      };
-
-      const player = videojs(videoElement, playerOptions, function (this: any) {
-        const p = this;
-        if (!p) return;
-        try {
-          p.volume(1.0);
-          p.muted(false);
-          const playPromise = p.play();
-          if (playPromise !== undefined && typeof playPromise.then === "function") {
-            playPromise.catch(() => {
-              try {
-                p.muted(true);
-                p.play().catch(() => {});
-              } catch {}
-            });
-          }
-        } catch {}
-      });
-
-      player.on("playing", () => {
-        clearStall();
-        setLoading(false);
-        setError(null);
-      });
-
-      player.on("timeupdate", () => {
-        clearStall();
-        try {
-          const cur = Number(player.currentTime()) || 0;
-          const mins = Math.floor(cur / 60);
-          const secs = Math.floor(cur % 60);
-          const formatted = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-          setTimeText(`${formatted} · Direct Temps Réel Continu`);
-        } catch {}
-      });
-
-      player.on("waiting", () => {
-        armStall();
-        setLoading(true);
-      });
-
-      player.on("error", () => {
-        let msg = "Erreur de lecture du flux.";
-        try {
-          const errObj = player.error();
-          if (errObj && errObj.message) msg = errObj.message;
-        } catch {}
-        console.warn("[VideoJS] Erreur de lecture du flux:", msg);
-        setError("Chaîne hors service ou flux inaccessible.");
-        setLoading(false);
-      });
-
-      playerRef.current = player;
-    } else {
-      const player = playerRef.current;
-      setLoading(true);
+    if (isYouTube) {
+      setLoading(false);
       setError(null);
-      try {
-        player.src({ src: url, type: mimeType });
-        player.load();
-        const playPromise = player.play();
-        if (playPromise !== undefined && typeof playPromise.then === "function") {
-          playPromise.catch(() => {
-            try {
-              player.muted(true);
-              player.play().catch(() => {});
-            } catch {}
-          });
-        }
-      } catch (e) {
-        console.error("[VideoJS] Erreur lors du changement de source:", e);
-      }
+      return;
     }
-  }, [url, isHls, isYouTube, poster]);
 
-  // Nettoyage lors du démontage du composant
-  useEffect(() => {
-    return () => {
-      if (playerRef.current) {
-        try {
-          playerRef.current.dispose();
-        } catch {}
-        playerRef.current = null;
+    const video = videoRef.current;
+    if (!video || !url) return;
+
+    setLoading(true);
+    setError(null);
+
+    video.muted = false;
+    video.volume = 1.0;
+
+    let hlsInstance: any = null;
+    let cancelled = false;
+
+    const initPlayer = async () => {
+      const lowerUrl = url.toLowerCase();
+      const isM3u8Stream = isHls || lowerUrl.includes(".m3u8");
+
+      try {
+        if (isM3u8Stream) {
+          const { default: Hls } = await import("hls.js");
+          if (cancelled) return;
+
+          if (Hls.isSupported()) {
+            const hls = new Hls({
+              enableWorker: true,
+              lowLatencyMode: true,
+              maxBufferLength: 60,
+              maxMaxBufferLength: 120,
+              backBufferLength: 30,
+              maxBufferSize: 64 * 1000 * 1000,
+              liveSyncDurationCount: 2,
+              fragLoadingTimeOut: 10000,
+              manifestLoadingTimeOut: 10000,
+            });
+            hlsInstance = hls;
+
+            hls.loadSource(url);
+            hls.attachMedia(video);
+
+            hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              if (cancelled) return;
+              setLoading(false);
+              video.play().catch(() => {
+                video.muted = true;
+                video.play().catch(() => {});
+              });
+            });
+
+            hls.on(Hls.Events.FRAG_LOADED, () => {
+              if (cancelled) return;
+              setLoading(false);
+              setError(null);
+            });
+
+            hls.on(Hls.Events.ERROR, (_event: unknown, data: any) => {
+              if (cancelled || !data?.fatal) return;
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                console.warn("[SnotNetwork] Erreur réseau HLS, reconnexion...");
+                hls.startLoad();
+                onStalled?.();
+                return;
+              }
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                hls.recoverMediaError();
+                return;
+              }
+              setError("Chaîne hors service ou lien IPTV expiré.");
+              setLoading(false);
+            });
+            return;
+          }
+        }
+
+        // Lecture HTML5 native (MP4 ou Safari natif)
+        video.src = url;
+        video.load();
+        video.play().then(() => {
+          setLoading(false);
+        }).catch(() => {
+          video.muted = true;
+          video.play().then(() => setLoading(false)).catch(() => setLoading(false));
+        });
+
+      } catch (err: any) {
+        console.error("[SnotVideo] Erreur d'initialisation du lecteur :", err);
+        setError("Impossible de décoder ce flux. Chaîne potentiellement hors service.");
+        setLoading(false);
       }
     };
-  }, []);
+
+    void initPlayer();
+
+    const onPlaying = () => {
+      setLoading(false);
+      setError(null);
+    };
+    const onWaiting = () => {
+      setLoading(true);
+      onStalled?.();
+    };
+    const onTimeUpdate = () => {
+      try {
+        const cur = Number(video.currentTime) || 0;
+        const mins = Math.floor(cur / 60);
+        const secs = Math.floor(cur % 60);
+        setTimeText(`${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")} · Direct Temps Réel`);
+      } catch {}
+    };
+
+    video.addEventListener("playing", onPlaying);
+    video.addEventListener("waiting", onWaiting);
+    video.addEventListener("timeupdate", onTimeUpdate);
+
+    return () => {
+      cancelled = true;
+      video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("waiting", onWaiting);
+      video.removeEventListener("timeupdate", onTimeUpdate);
+      hlsInstance?.destroy();
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [url, isHls, isYouTube, onStalled]);
 
   if (isYouTube && embedUrl) {
     return (
@@ -234,12 +200,22 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
         </div>
       </div>
 
-      <div ref={containerRef} className="w-full h-full flex items-center justify-center bg-black" />
+      <video
+        ref={videoRef}
+        controls
+        autoPlay
+        playsInline
+        // @ts-ignore
+        webkit-playsinline="true"
+        poster={poster}
+        preload="auto"
+        className="w-full h-full object-contain bg-black"
+      />
 
       {loading && !error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/85 gap-3 pointer-events-none">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
-          <p className="text-sm font-semibold text-zinc-200 animate-pulse">Chargement en direct temps réel continu…</p>
+          <p className="text-sm font-semibold text-zinc-200 animate-pulse">Chargement ultra-rapide Hls.js…</p>
         </div>
       )}
 

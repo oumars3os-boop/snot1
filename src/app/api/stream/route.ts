@@ -185,7 +185,12 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const headers = new Headers({ "Cache-Control": "private, no-store, no-transform", ...corsHeaders });
+  const isSegment = /\.(ts|m4s|mp4|aac)(\?.*)?$/i.test(target) || (ctype && ctype.toLowerCase().startsWith("video/"));
+  const headers = new Headers({
+    "Cache-Control": isSegment ? "private, max-age=3600, no-transform" : "private, no-store, no-transform",
+    "Accept-Ranges": "bytes",
+    ...corsHeaders,
+  });
   for (const h of ["content-type", "content-range", "accept-ranges"]) {
     const v = upstream.headers.get(h);
     if (v) headers.set(h, v);

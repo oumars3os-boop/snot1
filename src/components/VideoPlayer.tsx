@@ -13,7 +13,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
     if (stallTimer.current) clearTimeout(stallTimer.current);
     stallTimer.current = null;
   }, []);
-  // Image figée ou pas démarrée après 10 s : on demande une autre version.
+
   const armStall = useCallback(() => {
     if (stallTimer.current) return;
     stallTimer.current = setTimeout(() => {
@@ -21,15 +21,18 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
       stalledRef.current?.();
     }, 10000);
   }, []);
+
   useEffect(() => {
     clearStall();
     armStall();
     return clearStall;
   }, [url, armStall, clearStall]);
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [timeText, setTimeText] = useState<string>("00:00 / Direct Temps Réel");
 
   const isYouTube = isYouTubeUrl(url);
   const embedUrl = isYouTube ? getYouTubeEmbedUrl(url) : null;
@@ -83,6 +86,11 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
         responsive: true,
         fluid: false,
         preload: "auto",
+        liveui: true,
+        liveTracker: {
+          trackingThreshold: 0,
+          liveTolerance: 15,
+        },
         poster: poster,
         sources: [
           {
@@ -97,6 +105,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
             smoothQualityChange: true,
             maxBufferLength: 60,
             maxMaxBufferLength: 120,
+            bandwidth: 5000000,
           },
           nativeAudioTracks: false,
           nativeVideoTracks: false,
@@ -125,6 +134,17 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
         clearStall();
         setLoading(false);
         setError(null);
+      });
+
+      player.on("timeupdate", () => {
+        clearStall();
+        try {
+          const cur = Number(player.currentTime()) || 0;
+          const mins = Math.floor(cur / 60);
+          const secs = Math.floor(cur % 60);
+          const formatted = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+          setTimeText(`${formatted} · Direct Temps Réel Continu`);
+        } catch {}
       });
 
       player.on("waiting", () => {
@@ -200,7 +220,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
 
   return (
     <div className="fixed inset-0 z-50 bg-black flex items-center justify-center overflow-hidden w-screen h-screen select-none">
-      {/* Barre supérieure d'information et bouton de retour */}
+      {/* Barre supérieure d'information et temps réel continu */}
       <div className="absolute top-4 left-4 right-4 z-40 flex items-center justify-between pointer-events-none">
         <button
           onClick={handleBack}
@@ -209,8 +229,8 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
           ← Retour (Télécommande)
         </button>
         <div className="pointer-events-auto rounded-xl bg-zinc-900/95 border border-zinc-700 px-4 py-2 text-xs font-semibold text-zinc-300 shadow-lg backdrop-blur flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          <span>Lecteur Video.js (HLS & MP4 Web)</span>
+          <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-ping"></span>
+          <span>🔴 EN DIRECT TEMPS RÉEL ({timeText})</span>
         </div>
       </div>
 
@@ -219,7 +239,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
       {loading && !error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/85 gap-3 pointer-events-none">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
-          <p className="text-sm font-semibold text-zinc-200 animate-pulse">Chargement Video.js (Flux HLS / MP4)…</p>
+          <p className="text-sm font-semibold text-zinc-200 animate-pulse">Chargement en direct temps réel continu…</p>
         </div>
       )}
 

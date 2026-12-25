@@ -1,5 +1,6 @@
+import { IPTV_USER_AGENT } from "./userAgent";
 // Teste un flux : 2 = fluide, 1 = saccadé, 0 = ne répond pas.
-const HEADERS = { "User-Agent": "SNOT-TV/1.0", "Accept-Encoding": "identity" };
+const HEADERS = { "User-Agent": IPTV_USER_AGENT, "Accept-Encoding": "identity" };
 
 async function read(res: Response, maxMs: number) {
   const reader = res.body!.getReader();

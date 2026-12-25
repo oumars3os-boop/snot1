@@ -74,7 +74,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
         return primary || cross;
       });
       const next = candidates[0]?.el;
-      if (next) { next.focus(); next.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+      if (next) { next.focus(); next.scrollIntoView({ block: "center", inline: "nearest" }); }
       else if (!current || !current.matches('[data-tv-channel-card="true"]')) cards[0].focus();
     };
     window.addEventListener("keydown", onRemoteKey, { capture: true });

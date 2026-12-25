@@ -1,3 +1,4 @@
+import { IPTV_USER_AGENT } from "./userAgent";
 import { spawn } from "child_process";
 
 // Convertit un flux en direct vers un format unique : MPEG-TS, vidéo H.264, son AAC.
@@ -13,7 +14,7 @@ export async function convertStream(url: string, signal: AbortSignal): Promise<R
   const ff = spawn("ffmpeg", [
     "-nostdin", "-loglevel", "error",
     "-protocol_whitelist", "http,https,tcp,tls,crypto",
-    "-user_agent", "VLC/3.0.20 LibVLC/3.0.20",
+    "-user_agent", IPTV_USER_AGENT,
     "-rw_timeout", "10000000",
     "-analyzeduration", "1000000", "-probesize", "1000000",
     "-i", url,

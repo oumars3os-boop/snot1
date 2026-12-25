@@ -1,8 +1,9 @@
+import { IPTV_USER_AGENT } from "./userAgent";
 import type { Channel } from "./channels";
 
 export interface XtreamCfg { server: string; username: string; password: string; }
 
-const UA = "SNOTV/1.0";
+const UA = IPTV_USER_AGENT;
 
 function base(c: XtreamCfg): string {
   let s = (c.server ?? "").trim();

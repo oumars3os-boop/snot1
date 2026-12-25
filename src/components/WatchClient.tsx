@@ -148,6 +148,11 @@ export default function WatchClient({
     if (currentIndex >= 0) setSelectedIndex(currentIndex);
   }, [currentIndex]);
 
+  // La liste défile avec le sélecteur : la chaîne choisie reste toujours visible.
+  useEffect(() => {
+    if (showOverlay) selectedChannelButtonRef.current?.scrollIntoView({ block: "center" });
+  }, [showOverlay, selectedIndex, channels]);
+
   function showOsd(message: string, duration: number = 2500) {
     setOsdMsg(message);
     if (osdTimerRef.current) clearTimeout(osdTimerRef.current);

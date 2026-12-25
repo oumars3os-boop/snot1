@@ -3,6 +3,11 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { isYouTubeUrl, getYouTubeEmbedUrl } from "@/lib/systemYouTube";
 
+// Réserve de vidéo à accumuler avant d'afficher l'image (secondes). Plus grand = moins de coupures, démarrage plus long.
+const START_RESERVE = 10;
+const RESUME_RESERVE = 8; // après une coupure
+const MAX_WAIT_MS = 15000; // au-delà, on lance avec ce qui est disponible
+
 export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled }: { url: string; poster?: string; hls?: boolean; onStalled?: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   // Dans une référence : la fonction change à chaque rendu et ne doit pas relancer la vidéo.
@@ -63,6 +68,42 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
       setLoading(false);
     };
 
+    // Réserve : la vidéo reste en pause pendant que le lecteur télécharge en avance.
+    let gate: ReturnType<typeof setInterval> | null = null;
+    const stopGate = () => {
+      if (gate) clearInterval(gate);
+      gate = null;
+    };
+    const ahead = () => {
+      const b = video.buffered;
+      for (let i = 0; i < b.length; i++) {
+        if (b.start(i) <= video.currentTime + 0.5 && b.end(i) > video.currentTime) return b.end(i) - video.currentTime;
+      }
+      return 0;
+    };
+    const start = () => {
+      video.play().catch(() => {
+        video.muted = true;
+        video.play().catch(() => setLoading(false));
+      });
+    };
+    const playWithReserve = (reserve: number) => {
+      stopGate();
+      video.pause();
+      setLoading(true);
+      const since = Date.now();
+      gate = setInterval(() => {
+        const stock = ahead();
+        const rest = Number.isFinite(video.duration) ? video.duration - video.currentTime : Infinity;
+        const full = stock >= Math.min(reserve, rest - 0.5);
+        const late = Date.now() - since >= MAX_WAIT_MS && video.readyState >= 3;
+        if (full || late) {
+          stopGate();
+          start();
+        }
+      }, 500);
+    };
+
     // Blocage = 10 s sans image (une simple mise en mémoire tampon ne compte pas).
     let stallTimer: ReturnType<typeof setTimeout> | null = null;
     const clearStall = () => {
@@ -73,7 +114,8 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
       if (stallTimer) return;
       stallTimer = setTimeout(() => {
         stallTimer = null;
-        if (!video.paused || video.currentTime === 0) onStalledRef.current?.();
+        // Pendant la mise en réserve, des données qui arrivent ne sont pas un blocage.
+        if (gate ? ahead() === 0 : !video.paused || video.currentTime === 0) onStalledRef.current?.();
       }, 10000);
     };
     // Rien n'a démarré après 40 s : on l'annonce au lieu de charger sans fin.
@@ -90,10 +132,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
       tsPlayer.on(mpegts.Events.ERROR, () => fail("Chaîne hors service ou lien IPTV expiré."));
       tsPlayer.attachMediaElement(video);
       tsPlayer.load();
-      video.play().catch(() => {
-        video.muted = true;
-        video.play().catch(() => {});
-      });
+      playWithReserve(START_RESERVE);
     };
 
     const initPlayer = async () => {
@@ -113,7 +152,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
               maxMaxBufferLength: 120,
               backBufferLength: 30,
               maxBufferSize: 64 * 1000 * 1000,
-              liveSyncDurationCount: 3,
+              liveSyncDurationCount: 4,
               fragLoadingTimeOut: 10000,
               manifestLoadingTimeOut: 10000,
             });
@@ -124,16 +163,12 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
 
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
               if (cancelled) return;
-              setLoading(false);
-              video.play().catch(() => {
-                video.muted = true;
-                video.play().catch(() => {});
-              });
+              playWithReserve(START_RESERVE);
             });
 
             hls.on(Hls.Events.FRAG_LOADED, () => {
               if (cancelled) return;
-              setLoading(false);
+              if (!gate) setLoading(false);
               setError(null);
             });
 
@@ -167,12 +202,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
         // Lecture HTML5 native (MP4 ou Safari natif)
         video.src = url;
         video.load();
-        video.play().then(() => {
-          setLoading(false);
-        }).catch(() => {
-          video.muted = true;
-          video.play().then(() => setLoading(false)).catch(() => setLoading(false));
-        });
+        playWithReserve(START_RESERVE);
 
       } catch (err: any) {
         console.error("[SnotVideo] Erreur d'initialisation du lecteur :", err);
@@ -194,11 +224,13 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
     const onWaiting = () => {
       setLoading(true);
       watchStall();
+      // Coupure en cours de lecture : on reconstitue la réserve avant de repartir.
+      if (!gate && !video.paused && video.currentTime > 0) playWithReserve(RESUME_RESERVE);
     };
     // Après une avance rapide en pause, « playing » n'arrive pas : on retire quand même le voile.
     const onReady = () => {
       clearStall();
-      setLoading(false);
+      if (!gate) setLoading(false);
     };
     // Lecture directe (films) : format refusé ou lien en erreur.
     const onVideoError = () => {
@@ -215,6 +247,8 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
       } catch {}
     };
 
+    // Lecture lancée (par nous ou par l'utilisateur) : la mise en réserve est terminée.
+    video.addEventListener("play", stopGate);
     video.addEventListener("playing", onPlaying);
     video.addEventListener("waiting", onWaiting);
     video.addEventListener("canplay", onReady);
@@ -225,6 +259,8 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
 
     return () => {
       cancelled = true;
+      stopGate();
+      video.removeEventListener("play", stopGate);
       video.removeEventListener("playing", onPlaying);
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("canplay", onReady);
@@ -280,7 +316,6 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
       <video
         ref={videoRef}
         controls
-        autoPlay
         playsInline
         // @ts-ignore
         webkit-playsinline="true"
@@ -292,7 +327,7 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
       {loading && !error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/85 gap-3 pointer-events-none">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand-500 border-t-transparent"></div>
-          <p className="text-sm font-semibold text-zinc-200 animate-pulse">Chargement ultra-rapide Hls.js…</p>
+          <p className="text-sm font-semibold text-zinc-200 animate-pulse">Mise en réserve de la vidéo…</p>
         </div>
       )}
 

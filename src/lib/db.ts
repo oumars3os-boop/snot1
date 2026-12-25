@@ -129,13 +129,25 @@ function clean(v: any): any {
 }
 
 /** Exécute une requête ; les paramètres s'écrivent "?" quel que soit le moteur. */
+// Catalogue trié et sans doublons gardé en mémoire : le recalculer à chaque clic est lent.
+// Vidé à chaque écriture qui le concerne ; les 60 s couvrent les écritures d'un autre serveur.
+const CATALOG_TTL_MS = 60_000;
+const catalogCache: Map<string, { at: number; data: Promise<any> }> =
+  ((globalThis as any).__snotCatalog ??= new Map());
+const touchesCatalog = (sql: string) =>
+  /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql) &&
+  /\b(playlists|playlist_channels|channel_health|channel_groups|channel_group_channels)\b/i.test(sql);
+
 export async function q(text: string, args: any[] = []): Promise<any[]> {
+  let rows: any[];
   if (isPg()) {
-    const res = await pg().query(toPg(text), args.map(clean));
-    return res.rows;
+    rows = (await pg().query(toPg(text), args.map(clean))).rows;
+  } else {
+    const res = await libsql().execute({ sql: text, args: args.map(clean) });
+    rows = res.rows.map((r) => ({ ...r })) as any[];
   }
-  const res = await libsql().execute({ sql: text, args: args.map(clean) });
-  return res.rows.map((r) => ({ ...r })) as any[];
+  if (touchesCatalog(text)) catalogCache.clear();
+  return rows;
 }
 
 /** Tagged template function `sql` permettant d'exécuter des requêtes paramétrées en utilisant la syntaxe `${...}`. */
@@ -149,7 +161,7 @@ export async function sql(strings: TemplateStringsArray, ...values: any[]): Prom
 }
 
 /** Exécute plusieurs requêtes dans UNE transaction (tout ou rien). */
-export async function tx(stmts: Stmt[]): Promise<void> {
+async function runTx(stmts: Stmt[]): Promise<void> {
   if (stmts.length === 0) return;
   if (isPg()) {
     const client = await pg().connect();
@@ -178,6 +190,10 @@ export async function tx(stmts: Stmt[]): Promise<void> {
   } finally {
     t.close();
   }
+}
+export async function tx(stmts: Stmt[]): Promise<void> {
+  await runTx(stmts);
+  if (stmts.some((s) => touchesCatalog(s.text))) catalogCache.clear();
 }
 
 function chunk<T>(a: T[], n: number): T[][] {
@@ -1085,10 +1101,20 @@ export async function listUrlsToCheck(): Promise<string[]> {
 /** Catalogue sans doublons ; byAddress limite aux playlists de l'adresse utilisée. */
 export async function listUniqueChannels(byAddress = false): Promise<Channel[]> {
   await ensureDb();
+  const filter = byAddress ? await addressFilter() : "";
+  const hit = catalogCache.get(filter);
+  if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit.data;
+  const data = buildUniqueChannels(filter);
+  catalogCache.set(filter, { at: Date.now(), data });
+  data.catch(() => catalogCache.delete(filter));
+  return data;
+}
+
+async function buildUniqueChannels(filter: string): Promise<Channel[]> {
   const rows = await q(
     `SELECT pc.playlist_id, pc.idx, pc.name, pc.logo, pc."group" AS grp, pc.url, p.address
      FROM playlist_channels pc JOIN playlists p ON p.id = pc.playlist_id
-     WHERE p.active = 1${byAddress ? await addressFilter() : ""} ORDER BY pc.playlist_id, pc.idx`);
+     WHERE p.active = 1${filter} ORDER BY pc.playlist_id, pc.idx`);
   const all = rows.map((x) => ({ id: `${x.playlist_id}::${x.idx}`, name: x.name as string, logo: (x.logo as string) || undefined, group: (x.grp as string) || undefined, url: x.url as string, address: SINGLE_ADDRESS ? null : (x.address as string) || null }));
   return byPriority(sortChannels(deduplicateAndPrioritizeChannels(all, await getChannelHealth())));
 }

@@ -114,13 +114,12 @@ export function verifyImage(u: string | null, s: string | null): string | null {
   return /^https?:\/\//i.test(u) ? u : null;
 }
 
-// Interdiction des flux MP4/MKV bruts : conversion systématique vers HLS (.m3u8) pour compatibilité universelle.
+// Films et épisodes : l'adresse du fournisseur est gardée telle quelle (renommer .mkv en .mp4 ne convertit rien).
+// Direct : version HLS (.m3u8) quand le format Xtream est reconnu.
 export function toPlaybackUrl(url: string, kind: string): string {
   if (!url) return "";
   const t = url.trim();
-  if (kind !== "live") {
-    return t.replace(/\.(mkv|avi|wmv|flv)(\?.*)?$/i, ".mp4");
-  }
+  if (kind !== "live") return t;
   if (t.toLowerCase().includes(".m3u8")) return t;
   if (/\/live\/[^/]+\/[^/]+\/[^/]+\.ts(\?.*)?$/i.test(t)) {
     return t.replace(/\.ts(\?.*)?$/i, ".m3u8");

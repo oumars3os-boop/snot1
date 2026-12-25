@@ -5,6 +5,9 @@ import { isYouTubeUrl, getYouTubeEmbedUrl } from "@/lib/systemYouTube";
 
 export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled }: { url: string; poster?: string; hls?: boolean; onStalled?: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  // Dans une référence : la fonction change à chaque rendu et ne doit pas relancer la vidéo.
+  const onStalledRef = useRef(onStalled);
+  onStalledRef.current = onStalled;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [timeText, setTimeText] = useState<string>("00:00 / Direct Temps Réel");
@@ -50,7 +53,48 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
     video.volume = 1.0;
 
     let hlsInstance: any = null;
+    let tsPlayer: any = null;
     let cancelled = false;
+    let networkRetries = 0;
+    let mediaRetries = 0;
+
+    const fail = (message: string) => {
+      setError(message);
+      setLoading(false);
+    };
+
+    // Blocage = 10 s sans image (une simple mise en mémoire tampon ne compte pas).
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearStall = () => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = null;
+    };
+    const watchStall = () => {
+      if (stallTimer) return;
+      stallTimer = setTimeout(() => {
+        stallTimer = null;
+        if (!video.paused || video.currentTime === 0) onStalledRef.current?.();
+      }, 10000);
+    };
+    // Rien n'a démarré après 40 s : on l'annonce au lieu de charger sans fin.
+    const startTimer = setTimeout(() => {
+      if (video.readyState < 2) fail("La vidéo ne démarre pas. Réessayez plus tard.");
+    }, 40000);
+
+    // Direct qui n'est pas en HLS (flux .ts continu) : lecture avec mpegts.js.
+    const playTs = async () => {
+      const { default: mpegts } = await import("mpegts.js");
+      if (cancelled) return;
+      if (!mpegts.isSupported()) return fail("Format de chaîne non pris en charge par cet appareil.");
+      tsPlayer = mpegts.createPlayer({ type: "mpegts", isLive: true, url: new URL(url, window.location.origin).toString() });
+      tsPlayer.on(mpegts.Events.ERROR, () => fail("Chaîne hors service ou lien IPTV expiré."));
+      tsPlayer.attachMediaElement(video);
+      tsPlayer.load();
+      video.play().catch(() => {
+        video.muted = true;
+        video.play().catch(() => {});
+      });
+    };
 
     const initPlayer = async () => {
       const lowerUrl = url.toLowerCase();
@@ -64,12 +108,12 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
           if (Hls.isSupported()) {
             const hls = new Hls({
               enableWorker: true,
-              lowLatencyMode: true,
+              lowLatencyMode: false,
               maxBufferLength: 60,
               maxMaxBufferLength: 120,
               backBufferLength: 30,
               maxBufferSize: 64 * 1000 * 1000,
-              liveSyncDurationCount: 2,
+              liveSyncDurationCount: 3,
               fragLoadingTimeOut: 10000,
               manifestLoadingTimeOut: 10000,
             });
@@ -95,18 +139,26 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
 
             hls.on(Hls.Events.ERROR, (_event: unknown, data: any) => {
               if (cancelled || !data?.fatal) return;
-              if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-                console.warn("[SnotNetwork] Erreur réseau HLS, reconnexion...");
-                hls.startLoad();
-                onStalled?.();
+              if (data.details === "manifestParsingError") {
+                hls.destroy();
+                hlsInstance = null;
+                void playTs().catch(() => fail("Impossible de décoder ce flux."));
                 return;
               }
-              if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries++ < 3) {
+                console.warn("[SnotNetwork] Erreur réseau HLS, reconnexion...");
+                // Si la liste elle-même a échoué, startLoad() ne suffit pas.
+                if (String(data.details).startsWith("manifest")) hls.loadSource(url);
+                else hls.startLoad();
+                watchStall();
+                return;
+              }
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries++ < 3) {
                 hls.recoverMediaError();
                 return;
               }
-              setError("Chaîne hors service ou lien IPTV expiré.");
-              setLoading(false);
+              fail("Chaîne hors service ou lien IPTV expiré.");
+              onStalledRef.current?.();
             });
             return;
           }
@@ -132,12 +184,27 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
     void initPlayer();
 
     const onPlaying = () => {
+      clearStall();
+      clearTimeout(startTimer);
+      networkRetries = 0;
+      mediaRetries = 0;
       setLoading(false);
       setError(null);
     };
     const onWaiting = () => {
       setLoading(true);
-      onStalled?.();
+      watchStall();
+    };
+    // Après une avance rapide en pause, « playing » n'arrive pas : on retire quand même le voile.
+    const onReady = () => {
+      clearStall();
+      setLoading(false);
+    };
+    // Lecture directe (films) : format refusé ou lien en erreur.
+    const onVideoError = () => {
+      if (!hlsInstance && !tsPlayer && video.getAttribute("src")) {
+        fail("Cette vidéo ne peut pas être lue (lien en erreur ou format non pris en charge par le navigateur).");
+      }
     };
     const onTimeUpdate = () => {
       try {
@@ -150,19 +217,29 @@ export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled
 
     video.addEventListener("playing", onPlaying);
     video.addEventListener("waiting", onWaiting);
+    video.addEventListener("canplay", onReady);
+    video.addEventListener("seeked", onReady);
+    video.addEventListener("error", onVideoError);
+    watchStall();
     video.addEventListener("timeupdate", onTimeUpdate);
 
     return () => {
       cancelled = true;
       video.removeEventListener("playing", onPlaying);
       video.removeEventListener("waiting", onWaiting);
+      video.removeEventListener("canplay", onReady);
+      video.removeEventListener("seeked", onReady);
+      video.removeEventListener("error", onVideoError);
+      clearStall();
+      clearTimeout(startTimer);
+      tsPlayer?.destroy();
       video.removeEventListener("timeupdate", onTimeUpdate);
       hlsInstance?.destroy();
       video.pause();
       video.removeAttribute("src");
       video.load();
     };
-  }, [url, isHls, isYouTube, onStalled]);
+  }, [url, isHls, isYouTube]);
 
   if (isYouTube && embedUrl) {
     return (

@@ -10,14 +10,17 @@ import SmartImg from "./SmartImg";
 import { parseTvKeyEvent } from "@/lib/tvRemote";
 import { SystemYouTube, isYouTubeUrl } from "@/lib/systemYouTube";
 
+// Dernière liste reçue, par compte : affichée tout de suite au retour sur le lecteur.
+const channelMemory = new Map<string, ChannelLite[]>();
+
 export default function WatchClient({
-  url, title, kind, ext, prevId, nextId, backHref,
+  url, title, kind, ext, prevId, nextId, backHref, channelCacheScope,
 }: {
   url: string; title: string; kind: string; ext?: string; prevId: string | null; nextId: string | null; backHref: string;
   isClient: boolean; subscriptionExpiresAt: string | null; channelCacheScope: string;
 }) {
   const router = useRouter();
-  const [channels, setChannels] = useState<ChannelLite[]>([]);
+  const [channels, setChannels] = useState<ChannelLite[]>(() => channelMemory.get(channelCacheScope) ?? []);
   const [showOverlay, setShowOverlay] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [osdMsg, setOsdMsg] = useState<string | null>(null);
@@ -90,16 +93,18 @@ export default function WatchClient({
   }
 
   const loadChannels = useCallback(async () => {
+    if (kind !== "live") return; // inutile pendant un film
     try {
       const res = await fetch("/api/channels?page=1&limit=20000", { credentials: "same-origin", cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         if (data.channels && Array.isArray(data.channels)) {
+          channelMemory.set(channelCacheScope, data.channels);
           setChannels(data.channels);
         }
       }
     } catch {}
-  }, []);
+  }, [kind, channelCacheScope]);
 
   useEffect(() => {
     void loadChannels();
@@ -181,6 +186,8 @@ export default function WatchClient({
     if (playerMode === "vlc") return;
     function handleKeyDown(e: KeyboardEvent) {
       const action = parseTvKeyEvent(e);
+      // Film ou épisode : seul « Retour » est géré ici, le reste va au lecteur vidéo.
+      if (kind !== "live" && action !== "BACK") return;
 
       if (action.startsWith("NUM_")) {
         const digit = action.replace("NUM_", "");
@@ -258,7 +265,7 @@ export default function WatchClient({
       window.removeEventListener("keydown", handleKeyDown);
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [channels, showOverlay, selectedIndex, currentIndex, prevId, nextId, backHref, router, title, playerMode]);
+  }, [channels, showOverlay, selectedIndex, currentIndex, prevId, nextId, backHref, router, title, playerMode, kind]);
 
   return (
     <div className="fixed inset-0 z-50 flex h-screen w-screen overflow-hidden bg-black select-none">
@@ -322,13 +329,14 @@ export default function WatchClient({
               return (
                 <button
                   key={c.id}
+                  style={{ contentVisibility: "auto", containIntrinsicSize: "auto 54px" }}
                   ref={isSelected ? selectedChannelButtonRef : null}
                   onClick={() => {
                     setSelectedIndex(idx);
                     go(c.id);
                   }}
                   className={`group flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition focus:outline-none ${
-                    isSelected ? "border-brand-300 bg-brand-600/40 ring-2 ring-brand-300" : "border-zinc-800 bg-zinc-900 hover:border-brand-500"
+                    isSelected ? "border-brand-300 bg-brand-600/40 ring-2 ring-inset ring-brand-300" : "border-zinc-800 bg-zinc-900 hover:border-brand-500"
                   }`}
                 >
                   <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-zinc-950 text-xs font-bold text-brand-400">

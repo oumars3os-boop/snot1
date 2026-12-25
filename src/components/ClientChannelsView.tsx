@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ChannelLite } from "@/lib/catalog";
@@ -13,6 +13,8 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
   const [favoritesLoaded, setFavoritesLoaded] = useState(false);
   const [lastWatchedId, setLastWatchedId] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const PAGE = 200;
+  const [shown, setShown] = useState(PAGE);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   async function loadFavs() {
@@ -77,7 +79,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
     };
     window.addEventListener("keydown", onRemoteKey, { capture: true });
     return () => window.removeEventListener("keydown", onRemoteKey, { capture: true });
-  }, [tab, items.length, favIds.length]);
+  }, [tab, items.length, favIds.length, shown]);
 
   useEffect(() => {
     void loadFavs();
@@ -89,7 +91,8 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
     return () => window.removeEventListener("snot_favs_updated", handleUpdate);
   }, [items]);
 
-  const favoriteChannels = items.filter((c) => favIds.includes(c.id));
+  const favSet = useMemo(() => new Set(favIds), [favIds]);
+  const favoriteChannels = useMemo(() => items.filter((c) => favSet.has(c.id)), [items, favSet]);
   const autoPlayChannel = favoriteChannels.find((c) => c.id === lastWatchedId) || favoriteChannels[0];
 
   // Compte à rebours automatique 3 -> 2 -> 1 déclenché UNIQUEMENT sur l'option "Favoris" à chaque entrée
@@ -123,6 +126,20 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
     };
   }, [tab, autoPlayChannel, favoritesLoaded, router]);
 
+  // Les cartes sont ajoutées au fil du défilement : des milliers d'un coup figent la TV.
+  const moreRef = useRef<HTMLDivElement | null>(null);
+  const total = tab === "favorites" ? favoriteChannels.length : items.length;
+  useEffect(() => {
+    const marker = moreRef.current;
+    if (!marker) return;
+    const observer = new IntersectionObserver(
+      (entries) => { if (entries[0]?.isIntersecting) setShown((n) => n + PAGE); },
+      { rootMargin: "800px" },
+    );
+    observer.observe(marker);
+    return () => observer.disconnect();
+  }, [tab, shown, total]);
+
   function cancelTimer() {
     if (timerRef.current) clearInterval(timerRef.current);
     setCountdown(null);
@@ -136,6 +153,7 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
   function selectTab(t: "favorites" | "all") {
     cancelTimer();
     setTab(t);
+    setShown(PAGE);
     try {
       if (t === "favorites") {
         sessionStorage.removeItem("snot_returned_menu");
@@ -210,9 +228,9 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
             </div>
           ) : (
             <div className="snot-channel-grid">
-              {favoriteChannels.map((c) => (
+              {favoriteChannels.slice(0, shown).map((c) => (
                 <div key={c.id} onClick={cancelTimer}>
-                  <ChannelCard channel={c} isFavorite={favIds.includes(c.id)} />
+                  <ChannelCard channel={c} isFavorite={favSet.has(c.id)} />
                 </div>
               ))}
             </div>
@@ -234,15 +252,16 @@ export default function ClientChannelsView({ items }: { items: ChannelLite[] }) 
             </p>
           ) : (
             <div className="snot-channel-grid">
-              {items.map((c) => (
+              {items.slice(0, shown).map((c) => (
                 <div key={c.id} onClick={cancelTimer}>
-                  <ChannelCard channel={c} isFavorite={favIds.includes(c.id)} />
+                  <ChannelCard channel={c} isFavorite={favSet.has(c.id)} />
                 </div>
               ))}
             </div>
           )}
         </section>
       )}
+      {shown < total && <div ref={moreRef} className="h-10" aria-hidden="true" />}
     </div>
   );
 }

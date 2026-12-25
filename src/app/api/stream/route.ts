@@ -156,6 +156,11 @@ export async function GET(req: NextRequest) {
       await upstream.body?.cancel();
       upstream = await fetchUpstream(target, range, req.signal);
     }
+    // Film absent sous son extension d'origine : certains fournisseurs ne servent que le .mp4.
+    if (upstream.status === 404 && /\/(movie|series)\/.+\.(mkv|avi|wmv|flv)$/i.test(target)) {
+      await upstream.body?.cancel();
+      upstream = await fetchUpstream(target.replace(/\.[a-z0-9]+$/i, ".mp4"), range, req.signal);
+    }
   } catch (error: any) {
     console.log(`[SnotStream] Flux injoignable (${error?.cause?.code ?? error?.name}) : ${maskUrl(target)}`);
     return NextResponse.json({ error: "Flux injoignable" }, { status: 502 });

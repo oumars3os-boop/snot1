@@ -41,14 +41,10 @@ async function getJson(url: string, timeoutMs: number, fetchImpl: typeof fetch, 
       ...(revalidate ? ({ next: { revalidate } } as any) : { cache: "no-store" as const }),
     });
     if (!res.ok) throw new Error(`le serveur a répondu HTTP ${res.status}`);
-    const text = await res.text();
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new Error("réponse invalide du serveur (vérifiez l'adresse et le port, ce n'est pas une API Xtream)");
-    }
+    return await res.json();
   } catch (e: any) {
     if (e?.name === "AbortError") throw new Error("le serveur n'a pas répondu à temps");
+    if (e instanceof SyntaxError) throw new Error("réponse invalide du serveur (ce n'est pas une API Xtream JSON valide)");
     throw new Error(e?.cause?.code ? `${e.message} (${e.cause.code})` : e?.message ?? "erreur réseau");
   } finally {
     clearTimeout(t);
@@ -74,7 +70,7 @@ export async function fetchXtreamCatalog(c: XtreamCfg, fetchImpl: typeof fetch =
 }> {
   const warnings: string[] = [];
 
-  // 1) Vérifie les identifiants AVANT de télécharger le catalogue : message d'erreur clair
+  // 1) Vérifie les identifiants
   const auth = await getJson(buildApiUrl(c), 20000, fetchImpl).catch((e) => {
     throw new Error(`Serveur Xtream inaccessible : ${e.message}`);
   });
@@ -84,29 +80,30 @@ export async function fetchXtreamCatalog(c: XtreamCfg, fetchImpl: typeof fetch =
     if (status && status.toLowerCase() !== "active") throw new Error(`Abonnement IPTV non actif (statut : ${status}).`);
   }
 
-  // 2) Catégories + flux en parallèle (une liste en échec ne bloque pas les autres)
+  // 2) Exécution séquentielle pour préserver la mémoire vive (V8 Heap)
   const T = 55000;
-  const grab = (action: string) => getJson(buildApiUrl(c, action), T, fetchImpl).then(toList);
-  const [catL, catV, catS, liveR, vodR, serR] = await Promise.allSettled([
-    grab("get_live_categories"), grab("get_vod_categories"), grab("get_series_categories"),
-    grab("get_live_streams"), grab("get_vod_streams"), grab("get_series"),
-  ]);
-  const val = (r: PromiseSettledResult<any[]>, label: string): any[] => {
-    if (r.status === "fulfilled") return r.value;
-    warnings.push(`${label} : ${r.reason?.message ?? "échec"}`);
-    return [];
+  const grab = async (action: string) => {
+    try {
+      const data = await getJson(buildApiUrl(c, action), T, fetchImpl);
+      return toList(data);
+    } catch (e: any) {
+      warnings.push(`${action} : ${e?.message ?? "échec"}`);
+      return [];
+    }
   };
-  const catMap = (r: PromiseSettledResult<any[]>) => {
+
+  const catL = await grab("get_live_categories");
+  const catV = await grab("get_vod_categories");
+  const catS = await grab("get_series_categories");
+
+  const catMap = (list: any[]) => {
     const m = new Map<string, string>();
-    if (r.status === "fulfilled") for (const x of r.value) if (x?.category_id != null) m.set(String(x.category_id), clean(x.category_name));
+    for (const x of list) if (x?.category_id != null) m.set(String(x.category_id), clean(x.category_name));
     return m;
   };
   const mL = catMap(catL), mV = catMap(catV), mS = catMap(catS);
 
-  const liveRaw = val(liveR, "Chaînes");
-  const vodRaw = val(vodR, "Films");
-  const seriesRaw = val(serR, "Séries");
-
+  const liveRaw = await grab("get_live_streams");
   let live: Channel[] = liveRaw
     .filter((s) => s && (s.stream_id || s.id))
     .map((s, i) => {
@@ -136,6 +133,7 @@ export async function fetchXtreamCatalog(c: XtreamCfg, fetchImpl: typeof fetch =
     }
   }
 
+  const vodRaw = await grab("get_vod_streams");
   const movies: XtreamItem[] = vodRaw
     .filter((s) => s && (s.stream_id || s.id))
     .map((s) => ({
@@ -147,6 +145,7 @@ export async function fetchXtreamCatalog(c: XtreamCfg, fetchImpl: typeof fetch =
       year: yearOf(s.year, s.releaseDate, s.release_date, s.name),
     }));
 
+  const seriesRaw = await grab("get_series");
   const series: XtreamItem[] = seriesRaw
     .filter((s) => s && (s.series_id || s.id))
     .map((s) => ({
@@ -169,15 +168,12 @@ export interface SeriesDetail {
   seasons: { season: number; episodes: Episode[] }[];
 }
 
-// Format réel de get_series_info : { info, episodes: { "1": [ {id, episode_num, title, container_extension, season…}, … ], "2": [...] } }
-// (l'ancien code cherchait season.episodes et ne trouvait donc JAMAIS d'épisodes)
 export async function fetchSeriesInfo(c: XtreamCfg, seriesId: string, fetchImpl: typeof fetch = fetch): Promise<SeriesDetail> {
   const json = await getJson(buildApiUrl(c, "get_series_info", `&series_id=${encodeURIComponent(seriesId)}`), 25000, fetchImpl, 900);
   const info = json?.info ?? {};
   const raw = json?.episodes;
   const groups: { key: string; list: any[] }[] = [];
   if (Array.isArray(raw)) {
-    // soit tableau de saisons (chacune = tableau d'épisodes), soit tableau plat d'épisodes
     raw.forEach((entry, i) => {
       if (Array.isArray(entry)) groups.push({ key: String(i + 1), list: entry });
       else if (entry && Array.isArray(entry.episodes)) groups.push({ key: String(entry.season ?? i + 1), list: entry.episodes });

@@ -1,10 +1,11 @@
+import { providerFetch } from "@/lib/providerFetch";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    const upstream = await fetch("http://195.128.27.161/video/Maintenance2024.mp4", {
+    const upstream = await providerFetch("http://195.128.27.161/video/Maintenance2024.mp4", {
       cache: "no-store",
     });
 

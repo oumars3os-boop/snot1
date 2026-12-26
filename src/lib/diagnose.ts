@@ -1,3 +1,4 @@
+import { providerFetch } from "@/lib/providerFetch";
 // Pourquoi un flux refuse de jouer. Aucun résultat ne contient l'adresse ni les identifiants.
 
 export interface Diagnosis {
@@ -53,7 +54,7 @@ async function readSome(res: Response, wanted: number, maxMs: number): Promise<n
 }
 
 async function testStream(url: string, ua: string, depth = 0): Promise<[boolean, string, string]> {
-  const res = await fetch(url, { headers: { "User-Agent": ua, "Accept-Encoding": "identity" }, cache: "no-store", redirect: "follow", signal: AbortSignal.timeout(12000) });
+  const res = await providerFetch(url, { headers: { "User-Agent": ua, "Accept-Encoding": "identity" }, cache: "no-store", redirect: "follow", signal: AbortSignal.timeout(12000) });
   if (!res.ok || !res.body) {
     void res.body?.cancel().catch(() => {});
     return [false, ...explainStatus(res.status)];
@@ -83,7 +84,7 @@ async function account(url: string, ua: string): Promise<Diagnosis["account"]> {
     const m = /^(?:\/(?:live|movie|series))?\/([^/]+)\/([^/]+)\/\d+(?:\.\w+)?$/.exec(u.pathname);
     if (!m) return undefined;
     const api = `${u.origin}/player_api.php?username=${m[1]}&password=${m[2]}`;
-    const res = await fetch(api, { headers: { "User-Agent": ua }, cache: "no-store", signal: AbortSignal.timeout(8000) });
+    const res = await providerFetch(api, { headers: { "User-Agent": ua }, cache: "no-store", signal: AbortSignal.timeout(8000) });
     const info = (await res.json())?.user_info;
     if (!info) return undefined;
     const exp = Number(info.exp_date);

@@ -1,3 +1,4 @@
+import { providerFetch } from "@/lib/providerFetch";
 import { IPTV_USER_AGENT } from "@/lib/userAgent";
 import { NextRequest, NextResponse } from "next/server";
 import { signTarget, verifyTarget, type StreamAccess } from "@/lib/stream";
@@ -100,7 +101,7 @@ async function fetchUpstream(target: string, range: string | null, signal: Abort
   };
   if (range) headers["Range"] = range;
 
-  return fetch(target, {
+  return providerFetch(target, {
     headers,
     redirect: "follow",
     cache: "no-store",

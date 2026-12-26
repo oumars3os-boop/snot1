@@ -1,3 +1,4 @@
+import { providerFetch } from "@/lib/providerFetch";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyImage } from "@/lib/stream";
 
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const up = await fetch(target, {
+    const up = await providerFetch(target, {
       headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", Accept: "image/*" },
       redirect: "follow",
       signal: AbortSignal.timeout(6000),

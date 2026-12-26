@@ -1,3 +1,4 @@
+import { PROVIDER_PROXY } from "@/lib/providerFetch";
 import { IPTV_USER_AGENT } from "./userAgent";
 import { spawn } from "child_process";
 
@@ -13,7 +14,7 @@ export async function convertStream(url: string, signal: AbortSignal): Promise<R
 
   const ff = spawn("ffmpeg", [
     "-nostdin", "-loglevel", "error",
-    "-protocol_whitelist", "http,https,tcp,tls,crypto",
+    "-protocol_whitelist", "http,https,tcp,tls,crypto,httpproxy",
     "-user_agent", IPTV_USER_AGENT,
     "-rw_timeout", "10000000",
     "-analyzeduration", "1000000", "-probesize", "1000000",
@@ -24,7 +25,10 @@ export async function convertStream(url: string, signal: AbortSignal): Promise<R
     "-g", "50", "-maxrate", "3000k", "-bufsize", "6000k",
     "-c:a", "aac", "-b:a", "128k", "-ac", "2",
     "-f", "mpegts", "pipe:1",
-  ], { stdio: ["ignore", "pipe", "ignore"] });
+  ], {
+    stdio: ["ignore", "pipe", "ignore"],
+    env: PROVIDER_PROXY ? { ...process.env, http_proxy: PROVIDER_PROXY } : process.env,
+  });
 
   let released = false;
   const stop = () => {

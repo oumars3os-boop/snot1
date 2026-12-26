@@ -1,3 +1,4 @@
+import { providerFetch } from "@/lib/providerFetch";
 import { IPTV_USER_AGENT } from "./userAgent";
 import type { Channel } from "./channels";
 
@@ -66,7 +67,7 @@ const yearOf = (...vals: unknown[]): string | undefined => {
   return undefined;
 };
 
-export async function fetchXtreamCatalog(c: XtreamCfg, fetchImpl: typeof fetch = fetch): Promise<{
+export async function fetchXtreamCatalog(c: XtreamCfg, fetchImpl: typeof fetch = providerFetch): Promise<{
   live: Channel[]; movies: XtreamItem[]; series: XtreamItem[]; warnings: string[];
 }> {
   const warnings: string[] = [];
@@ -169,7 +170,7 @@ export interface SeriesDetail {
   seasons: { season: number; episodes: Episode[] }[];
 }
 
-export async function fetchSeriesInfo(c: XtreamCfg, seriesId: string, fetchImpl: typeof fetch = fetch): Promise<SeriesDetail> {
+export async function fetchSeriesInfo(c: XtreamCfg, seriesId: string, fetchImpl: typeof fetch = providerFetch): Promise<SeriesDetail> {
   const json = await getJson(buildApiUrl(c, "get_series_info", `&series_id=${encodeURIComponent(seriesId)}`), 25000, fetchImpl, 900);
   const info = json?.info ?? {};
   const raw = json?.episodes;

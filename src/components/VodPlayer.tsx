@@ -120,7 +120,7 @@ export default function VodPlayer({ id: firstId, url: firstUrl, title: firstTitl
         const { default: Hls } = await import("hls.js");
         if (cancelled) return;
         if (Hls.isSupported()) {
-          const player = new Hls({ maxBufferLength: 60, maxMaxBufferLength: 120 });
+          const player = new Hls();
           hls = player;
           player.on(Hls.Events.ERROR, (_e, data) => { if (data.fatal) setError("Cette vidéo ne peut pas être lue."); });
           player.loadSource(item.url);

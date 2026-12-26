@@ -4,8 +4,8 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { isYouTubeUrl, getYouTubeEmbedUrl } from "@/lib/systemYouTube";
 
 // Réserve de vidéo à accumuler avant d'afficher l'image (secondes). Plus grand = moins de coupures, démarrage plus long.
-const START_RESERVE = 1; // démarrage rapide ; la suite se remplit pendant la lecture
-const RESUME_RESERVE = 3; // après une coupure
+const START_RESERVE = 10;
+const RESUME_RESERVE = 8; // après une coupure
 const MAX_WAIT_MS = 15000; // au-delà, on lance avec ce qui est disponible
 
 export default function VideoPlayer({ url, poster, hls: isHls = false, onStalled }: { url: string; poster?: string; hls?: boolean; onStalled?: () => void }) {

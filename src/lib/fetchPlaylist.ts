@@ -1,10 +1,9 @@
-import { providerFetch } from "@/lib/providerFetch";
 import { IPTV_USER_AGENT } from "./userAgent";
 export async function fetchText(url: string, timeoutMs = 45000): Promise<string> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await providerFetch(url, {
+    const res = await fetch(url, {
       signal: ctrl.signal,
       headers: { "User-Agent": IPTV_USER_AGENT, Accept: "*/*" },
       cache: "no-store",

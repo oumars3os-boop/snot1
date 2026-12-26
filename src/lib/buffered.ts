@@ -11,12 +11,23 @@ export interface BufferOptions {
   waitMs?: number;
 }
 
+// Mémoire totale réservée aux réserves, partagée entre les lectures en cours (1 à 8 Mo chacune).
+const TOTAL_BYTES = Number(process.env.STREAM_BUFFER_TOTAL_MB ?? 128) * 1024 * 1024;
+const MB = 1024 * 1024;
+let viewers = 0;
+const share = () => Math.max(MB, Math.min(8 * MB, Math.floor(TOTAL_BYTES / (viewers + 1))));
+
 export function bufferedStream(first: ReadableStream<Uint8Array>, o: BufferOptions): ReadableStream<Uint8Array> {
-  const { bufferBytes = 8 * 1024 * 1024, stallMs = 15000, maxRetries = 5, waitMs = 1000 } = o;
+  const { bufferBytes = share(), stallMs = 15000, maxRetries = 5, waitMs = 1000 } = o;
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = first.getReader();
   let received = 0;
   let failures = 0;
   let stopped = false;
+  viewers++;
+  let released = false;
+  const release = () => {
+    if (!released) { released = true; viewers--; }
+  };
 
   const drop = () => {
     void reader?.cancel().catch(() => {});
@@ -51,7 +62,7 @@ export function bufferedStream(first: ReadableStream<Uint8Array>, o: BufferOptio
                 return;
               }
               const complete = !o.live && (o.length === null || received >= o.length);
-              if (complete) return controller.close();
+              if (complete) { release(); return controller.close(); }
             } catch {
               if (stopped) return;
             }
@@ -59,6 +70,7 @@ export function bufferedStream(first: ReadableStream<Uint8Array>, o: BufferOptio
           }
           // Coupure : reconnexion.
           if (o.signal?.aborted || ++failures > maxRetries || (!o.live && o.length === null)) {
+            release();
             return controller.error(new Error("Flux interrompu"));
           }
           await new Promise((resolve) => setTimeout(resolve, waitMs * failures));
@@ -70,6 +82,7 @@ export function bufferedStream(first: ReadableStream<Uint8Array>, o: BufferOptio
       },
       cancel() {
         stopped = true;
+        release();
         drop();
       },
     },

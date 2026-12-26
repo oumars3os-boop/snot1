@@ -132,5 +132,5 @@ export function toPlaybackUrl(url: string, kind: string): string {
 
 // Les flux passent par le serveur applicatif sauf désactivation explicite.
 export function needsRelay(url: string, siteIsHttps: boolean): boolean {
-  return Boolean(process.env.PROVIDER_PROXY) || process.env.STREAM_PROXY !== "off" || (siteIsHttps && url.startsWith("http://"));
+  return process.env.STREAM_PROXY !== "off" || (siteIsHttps && url.startsWith("http://"));
 }

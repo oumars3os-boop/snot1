@@ -18,9 +18,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "La VOD n'est pas activée pour ce compte." }, { status: 403 });
   }
 
-  // Application Android : films et épisodes gardent leur extension réelle (mkv lu directement).
-  const target = resolved.kind === "live" ? toPlaybackUrl(resolved.url, resolved.kind) : resolved.url;
-  const playbackUrl = signTarget(target, {
+  const playbackUrl = signTarget(toPlaybackUrl(resolved.url, resolved.kind), {
     userId: user.id,
     appTokenHash: user.tokenHash,
   });

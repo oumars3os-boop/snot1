@@ -1,11 +1,10 @@
-import { providerFetch } from "@/lib/providerFetch";
 import { IPTV_USER_AGENT } from "@/lib/userAgent";
 import { NextRequest, NextResponse } from "next/server";
-import { signTarget, verifyTarget, type StreamAccess } from "@/lib/stream";
+import { signTarget, toPlaybackUrl, verifyTarget, type StreamAccess } from "@/lib/stream";
 import { convertStream } from "@/lib/convert";
 import { bufferedStream } from "@/lib/buffered";
 import { explainStatus, recordFailure } from "@/lib/diagnose";
-import { getActiveAppTokenUser, getActiveSessionUser } from "@/lib/db";
+import { getActiveAppTokenUser, getActiveSessionUser, listUniqueChannels } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -101,12 +100,61 @@ async function fetchUpstream(target: string, range: string | null, signal: Abort
   };
   if (range) headers["Range"] = range;
 
-  return providerFetch(target, {
-    headers,
-    redirect: "follow",
-    cache: "no-store",
-    signal,
-  });
+  // 15 s pour obtenir une réponse : un fournisseur muet ne laisse plus un chargement sans fin.
+  const wait = new AbortController();
+  const timer = setTimeout(() => wait.abort(), 15000);
+  try {
+    return await fetch(target, {
+      headers,
+      redirect: "follow",
+      cache: "no-store",
+      signal: AbortSignal.any([signal, wait.signal]),
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Autres versions de la même chaîne (TF1 HD -> TF1 FHD, SD...).
+async function otherVersions(target: string): Promise<string[]> {
+  const matches = (u: string) => u === target || toPlaybackUrl(u, "live") === target;
+  const channel = (await listUniqueChannels()).find((c) => c.fallbackUrls?.some(matches));
+  return (channel?.fallbackUrls ?? []).filter((u) => !matches(u)).slice(0, 2);
+}
+
+// Relais du direct : si une version ne répond pas, on passe tout de suite à une autre.
+async function fetchLive(target: string, wantTs: boolean, range: string | null, signal: AbortSignal): Promise<Response> {
+  const attempt = async (url: string) => {
+    const ts = wantTs ? liveTsVariant(url) : null;
+    const res = await fetchUpstream(ts ?? url, range, signal);
+    // Pas de version .ts chez ce fournisseur : on reprend l'adresse d'origine.
+    if (!ts || res.ok) return res;
+    await res.body?.cancel();
+    return fetchUpstream(url, range, signal);
+  };
+
+  let first: Response | null = null;
+  let failure: unknown;
+  try {
+    first = await attempt(target);
+  } catch (e) {
+    failure = e;
+  }
+  // 458 : connexions toutes prises, une autre version n'y changerait rien.
+  if (first && (first.ok || first.status === 458)) return first;
+
+  for (const url of await otherVersions(target).catch(() => [])) {
+    if (signal.aborted) break;
+    const next = await attempt(toPlaybackUrl(url, "live")).catch(() => null);
+    if (next?.ok) {
+      await first?.body?.cancel();
+      console.log(`[SnotStream] Bascule sur une autre version : ${maskUrl(url)}`);
+      return next;
+    }
+    await next?.body?.cancel();
+  }
+  if (first) return first;
+  throw failure;
 }
 
 // Code 458 : le fournisseur considère que toutes les connexions de l'abonnement sont prises.
@@ -200,15 +248,9 @@ export async function GET(req: NextRequest) {
   const range = req.headers.get("range");
   let upstream: Response;
   try {
-    const ts = sp.get("f") === "ts" ? liveTsVariant(target) : null;
     upstream = /\/(movie|series)\//i.test(target)
       ? await fetchMovie(target, range, req.signal, access.userId)
-      : await fetchUpstream(ts ?? target, range, req.signal);
-    // Pas de version .ts chez ce fournisseur : on reprend l'adresse .m3u8.
-    if (ts && !upstream.ok) {
-      await upstream.body?.cancel();
-      upstream = await fetchUpstream(target, range, req.signal);
-    }
+      : await fetchLive(target, sp.get("f") === "ts", range, req.signal);
     // Film absent sous son extension d'origine : certains fournisseurs ne servent que le .mp4.
     if (upstream.status === 404 && /\/(movie|series)\/.+\.(mkv|avi|wmv|flv)$/i.test(target)) {
       await upstream.body?.cancel();

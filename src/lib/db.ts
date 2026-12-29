@@ -23,7 +23,7 @@ function dbUrl(): string {
     process.env.POSTGRES_URL ||
     process.env.LIBSQL_URL ||
     ""
-  ).replace(/^["']|["']$/g, "").trim();
+  ).replace(/^[*"'\s]+|[*"'\s]+$/g, "").trim();
 
   if (url) return url;
   if (process.env.NODE_ENV === "production" || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID || process.env.VERCEL) {
@@ -81,11 +81,12 @@ function isPg(): boolean {
 function libsql(): LibsqlClient {
   if (!g.__snotLibsql) {
     let url = dbUrl();
+    url = url.replace(/^[*"'\s]+|[*"'\s]+$/g, "").trim();
     // Convertir automatiquement libsql:// en https:// pour forcer l'API HTTP (évite les erreurs 426 Upgrade Required)
     if (/^libsql:\/\//i.test(url)) {
       url = url.replace(/^libsql:\/\//i, "https://");
     }
-    const authToken = (process.env.LIBSQL_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || "").replace(/^["']|["']$/g, "").trim();
+    const authToken = (process.env.LIBSQL_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || "").replace(/^[*"'\s]+|[*"'\s]+$/g, "").trim();
     if (/^https:\/\//i.test(url) && !authToken) {
       throw new Error("Jeton Turso manquant : configurez TURSO_AUTH_TOKEN côté serveur.");
     }

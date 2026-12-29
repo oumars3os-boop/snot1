@@ -3,7 +3,7 @@
   "appName": "SNOTV",
   "webDir": "www",
   "server": {
-    "url": "https://snot1-production.up.railway.app",
+    "url": "http://93.113.206.229:3000",
     "cleartext": false,
     "allowNavigation": [
       "snot1-production.up.railway.app"

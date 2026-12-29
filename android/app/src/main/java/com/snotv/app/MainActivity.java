@@ -81,8 +81,7 @@ public class MainActivity extends BridgeActivity {
 
     // Les deux adresses restent actives : si l'une ne répond pas, l'application passe à l'autre.
     private static final String[] SERVER_URLS = {
-        "http://135.126.194.109:3000",
-        "https://snot1-production.up.railway.app"
+        "http://93.113.206.229:3000"
     };
     private static final String SERVER_PREFS = "snot_server";
     private static final String SERVER_INDEX = "index";
@@ -96,7 +95,7 @@ public class MainActivity extends BridgeActivity {
     private void selectServer() {
         config = new CapConfig.Builder(this)
             .setServerUrl(SERVER_URLS[serverIndex()])
-            .setAllowNavigation(new String[] { "snot1-production.up.railway.app", "*.snot.tv" })
+            .setAllowNavigation(new String[] { "93.113.206.229", "*.snot.tv" })
             .setAllowMixedContent(true)
             .setCaptureInput(true)
             .setWebContentsDebuggingEnabled(false)

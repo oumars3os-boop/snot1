@@ -80,10 +80,14 @@ function isPg(): boolean {
 
 function libsql(): LibsqlClient {
   if (!g.__snotLibsql) {
-    const url = dbUrl();
+    let url = dbUrl();
+    // Convertir automatiquement libsql:// en https:// pour forcer l'API HTTP (évite les erreurs 426 Upgrade Required)
+    if (/^libsql:\/\//i.test(url)) {
+      url = url.replace(/^libsql:\/\//i, "https://");
+    }
     const authToken = (process.env.LIBSQL_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || "").replace(/^["']|["']$/g, "").trim();
-    if (/^libsql:\/\//i.test(url) && !authToken) {
-      throw new Error("Jeton Turso manquant : configurez TURSO_AUTH_TOKEN côté serveur. Ne l'intégrez pas à l'application Android.");
+    if (/^https:\/\//i.test(url) && !authToken) {
+      throw new Error("Jeton Turso manquant : configurez TURSO_AUTH_TOKEN côté serveur.");
     }
     g.__snotLibsql = createClient({
       url,

@@ -1,8 +1,7 @@
-// Adresses du service. Pour rouvrir l'adresse 2 : mettre "enabled: true" ici, et remettre aussi
-// son adresse dans MainActivity.java (application) et MainActivity.kt (TVCI), puis recompiler.
+// Adresses du service. VPS 1 et Railway connectés sur la même base Turso.
 const ALL_SERVERS = [
-  { url: "https://snot1-production.up.railway.app", label: "Adresse 1", enabled: true },
-  { url: "http://135.126.194.109:3000", label: "Adresse 2", enabled: false }, // fermée
+  { url: "https://snot1-production.up.railway.app", label: "Adresse 1 (Railway)", enabled: true },
+  { url: "http://135.126.194.109:3000", label: "Adresse 2 (VPS 1)", enabled: true },
 ];
 
 export const SERVERS = ALL_SERVERS.filter((s) => s.enabled);

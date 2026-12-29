@@ -18,10 +18,10 @@ const PG_RE = /^postgres(ql)?:\/\//i;
 
 function dbUrl(): string {
   const url = (
-    process.env.POSTGRES_URL ||
     process.env.DATABASE_URL ||
-    process.env.LIBSQL_URL ||
+    process.env.POSTGRES_URL ||
     process.env.TURSO_DATABASE_URL ||
+    process.env.LIBSQL_URL ||
     ""
   ).replace(/^["']|["']$/g, "").trim();
 

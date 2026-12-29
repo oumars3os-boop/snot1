@@ -15,13 +15,14 @@
     "@libsql/client": "^0.14.0",
     "bcryptjs": "^2.4.3",
     "hls.js": "^1.5.13",
-    "mpegts.js": "^1.7.3",
     "jose": "^5.9.3",
     "lucide-react": "^0.454.0",
+    "mpegts.js": "^1.7.3",
     "next": "^16.5.0",
     "pg": "^8.13.1",
     "react": "19.0.0",
     "react-dom": "19.0.0",
+    "undici": "^6.29.2",
     "video.js": "^8.16.0"
   },
   "devDependencies": {

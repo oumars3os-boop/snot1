@@ -1,13 +1,14 @@
 import type { NextConfig } from "next";
+import path from "path";
 
 const nextConfig: NextConfig = {
+  outputFileTracingRoot: path.join(__dirname),
   serverExternalPackages: ["@libsql/client", "libsql", "pg"],
   allowedDevOrigins: ["local-origin.dev", "*.local-origin.dev"],
   poweredByHeader: false,
   async headers() {
     return [
       {
-        // Hors fichiers statiques : ceux-ci restent en cache (sinon tout le JS est retéléchargé à chaque page).
         source: "/((?!_next/static|_next/image|api/img).*)",
         headers: [
           { key: "Cache-Control", value: "no-store, no-cache, must-revalidate, max-age=0" },
@@ -21,7 +22,6 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // Logos et affiches : /api/img fixe sa propre durée de cache.
         source: "/api/img",
         headers: [{ key: "X-Content-Type-Options", value: "nosniff" }],
       },

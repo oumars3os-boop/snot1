@@ -18,22 +18,17 @@ const PG_RE = /^postgres(ql)?:\/\//i;
 
 function dbUrl(): string {
   const url = (
+    process.env.TURSO_DATABASE_URL ||
     process.env.DATABASE_URL ||
     process.env.POSTGRES_URL ||
-    process.env.TURSO_DATABASE_URL ||
     process.env.LIBSQL_URL ||
     ""
   ).replace(/^["']|["']$/g, "").trim();
 
   if (url) return url;
-  if (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID) {
+  if (process.env.NODE_ENV === "production" || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID || process.env.VERCEL) {
     throw new Error(
-      "Aucune base distante configurée sur Railway. Ajoutez POSTGRES_URL ou TURSO_DATABASE_URL + TURSO_AUTH_TOKEN dans les variables Railway."
-    );
-  }
-  if (process.env.VERCEL) {
-    throw new Error(
-      "Aucune base de données distante configurée sur Vercel. Ajoutez TURSO_DATABASE_URL + TURSO_AUTH_TOKEN (ou POSTGRES_URL) dans Settings → Environment Variables, puis redéployez."
+      "Aucune base de données distante configurée. Veuillez définir TURSO_DATABASE_URL + TURSO_AUTH_TOKEN dans les variables d'environnement."
     );
   }
   return "file:local.db";
